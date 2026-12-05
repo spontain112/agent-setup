@@ -1,3 +1,207 @@
 # agent-setup
 
-One portable setup for coding agents on every target.
+One portable setup for coding agents on every target: the same hooks, shared skills and global instructions for every agent installed there. Vocabulary follows [GLOSSARY.md](GLOSSARY.md); the main design decision is recorded in [docs/adr](docs/adr).
+
+## Install
+
+Requires Python 3.9 or newer, nothing else.
+
+```
+git clone <this repo> ~/Projects/agent-setup
+cd ~/Projects/agent-setup
+python3 install.py            # report what would change
+python3 install.py --apply    # make the changes
+```
+
+- With no arguments nothing is changed.
+- Only agents that are installed on the target are wired.
+- Every file the installer edits is first copied to `<name>.bak.<timestamp>` next to it.
+- The Python interpreter that runs the installer is written into the commands the agents run. Run the installer with the interpreter the hooks should use, and run it again if that interpreter or the clone moves.
+- A command the installer writes does nothing when its program is gone: when the clone is moved or deleted, the hooks, the session-start program and the status line go quiet and no write is blocked, until the installer is run again from the new place.
+- Running it again is safe: it recognises its own entries and changes nothing when everything is in place. A program of another tool is never taken for one of its own, also not when it has the same file name.
+- It ends with a list of anything that is inactive on this target, and why.
+- The owner's own skills and the global instructions file are linked into place, so they always show what is in the clone. Where a link cannot be made they are copied, and the next install refreshes the copy. `AGENT_SETUP_NO_LINKS=1` forces copies. Only on native Windows does the installer have to try whether it may create links: it makes one in the system's temporary folder and removes it, also in a dry run.
+
+## Layout
+
+```
+hooks/        the hooks, the session-start program, the skill linker and the updater: standalone Python programs, one file each
+statusline/   the Claude Code status line, a standalone Python program
+skills/       the owner's own skills, one folder each (none yet)
+instructions.md   the global instructions every agent reads
+adapters/     files an agent loads to reach the hooks (added with the agents that need them)
+installer/    the installer's parts (see below)
+install.py    the installer's entry point
+tests/        the test suite
+docs/adr/     decision records
+GLOSSARY.md   the vocabulary used in this repo
+```
+
+`hooks/` and `skills/` are independent of each other and of the rest: either can be copied somewhere on its own.
+
+## Hooks
+
+A hook is one Python file using only the standard library. It reads one JSON object on standard input and finds nothing relative to its own path, so it runs from any folder it is copied to. Every hook accepts the input of all supported agents: the written path comes from `tool_input.file_path` (Claude Code), `tool_input.path` (pi) or the file lines of a patch in `tool_input.command` (Codex): `*** Add File:` and `*** Move to:` for the skills guard, those and `*** Update File:` for OKF validate. Any setup problem, such as input it cannot read, results in a silent allow.
+
+| Hook | Runs | Result |
+| --- | --- | --- |
+| `hooks/skills_guard.py` | before a file write | exit 0 allows; exit 2 blocks, with the explanation on standard error |
+| `hooks/okf_validate.py` | after a file write | always exit 0; prints `{"decision": "block", "reason": ...}` when a bundle fails validation, nothing otherwise |
+
+**Skills guard.** Blocks a write that would create a new skill directory in an agent's private skills folder (`.claude/skills`, `.codex/skills`, `.pi/agent/skills`, `.gemini/config/skills`, `.hermes/skills`) and names the shared skills folder (`.agents/skills`) to use instead. Under the home folder it always acts; inside a project only when that project already has `.agents/skills`. Allowed: a skill directory that already exists, the agent-managed folders `synced`, `.trash` and `.system`, and any path that resolves through a link into the shared skills folder. When it blocks a new skill in a project's `.claude/skills`, the message also names the command that makes Claude Code read the project's shared skills folder (`skills_link.py project`, below). It names the clone as `<agent-setup clone>`: the guard does not know where the clone is.
+
+## Session start
+
+Each agent has one session-start entry, and it runs `hooks/session_start.py`. That file is the session-start program, not a hook in the glossary's sense: it checks no file edit, and it lives in `hooks/` only because it is wired the same way. It decides what happens when a session starts: it runs the tasks in its `TASKS` list, each a Python program in the same folder. To add a task, add it to that list; no agent's configuration changes. It prints nothing, gives all tasks together 20 seconds, skips a task that is missing, fails or takes too long, and always exits 0.
+
+| Task | Does |
+| --- | --- |
+| `hooks/skills_link.py` | links every skill in `~/.agents/skills` into `~/.claude/skills` |
+| `hooks/self_update.py` | at most once a day, fast-forwards the clone in the background |
+
+An adapter for another agent wires its session-start event to `ctx.hook_command("session_start.py")`, the same way it wires a hook. (`hook_command` and `set_hook` are named after the folder and the agents' configuration key; they serve the session-start program too.)
+
+**Skill linker.** Codex and pi read the shared skills folder themselves; Claude Code only reads `.claude/skills`, so each shared skill is linked into it. The linker links what is missing, leaves anything already there alone, and removes its own links whose skill is gone. It does nothing when Claude Code is not installed, prints only what it changed, and always exits 0. Links are symbolic links, and directory junctions on native Windows, which need no administrator rights.
+
+Shared skills inside a project are set up by hand, once per project:
+
+```
+cd <project>
+python3 ~/Projects/agent-setup/hooks/skills_link.py project
+```
+
+This creates `.agents/skills` at the root of the project (the git root when there is one) and points `.claude/skills` at it. It refuses when `.claude/skills` already holds skills; move them into `.agents/skills` first.
+
+**Updater.** A fix pushed from one target reaches the others without action. At the first session start of the day, when the clone has no local changes and is on a branch that tracks one on a remote, it starts a background run that fetches and fast-forwards the clone, and the session start goes on without waiting for it. After a fast-forward that brought something new it runs `install.py --apply`, with the interpreter the session start runs with (the one the installer recorded), so copied files are refreshed and new installer steps take effect.
+
+It is skipped silently when the clone has local changes (new files included), when the fetch fails or takes longer than 60 seconds, and when a fast-forward is not possible; then the owner pulls by hand. The day of the last try is kept in the clone's `.git/agent-setup-last-update` and written before the fetch, so a target that is offline tries again the next day, not at every session start. Delete that file to have the next session start try again. It never asks for a password or passphrase, prints nothing and always exits 0.
+
+Unlike the hooks, the updater finds the clone from its own path: it acts only when it sits in the `hooks/` folder of a git clone that has `install.py` at its root. Copied by hand or installed as a plugin, it does nothing. Setting the `AGENT_SETUP_NO_UPDATE` environment variable to anything turns it off; the test suite does that, so running the tests never updates the clone they run in.
+
+**OKF validate.** After a write to a Markdown file inside an OKF bundle (the nearest ancestor folder whose `index.md` frontmatter has `okf_version`, searched up to the home folder; files in hidden folders are ignored), runs the OKF validator on the bundle with `--strict` and hands its output back to the agent when it fails (bytes in that output that are not UTF-8 are replaced). The validator is not part of this repo. The hook uses the first of:
+
+1. the file named by the `AGENT_SETUP_OKF_VALIDATOR` environment variable, for a layout where the validator is somewhere else. When the variable is set nothing else is tried, so a path that is not a file turns the hook off.
+2. `~/.agents/skills/okf-generate/scripts/validate.py`, the shared skills folder
+3. the newest copy in the Claude Code plugin cache
+4. `~/Projects/okf/open-knowledge-format/skills/okf-generate/scripts/validate.py`, a local clone of the OKF repo
+
+The validator needs PyYAML in the interpreter that runs the hook. Without a validator or without PyYAML the hook does nothing. `python3 hooks/okf_validate.py --status` prints what it would use: `{"validator": <path or null>, "yaml": <true or false>}`.
+
+## Skills and global instructions
+
+**Own skills.** Every folder in `skills/` with a `SKILL.md` is linked to `~/.agents/skills/<name>`, the shared skills folder, whichever agents are installed. Third-party skills are not kept in the repo. The repo holds no skill of its own yet; until one is added this step does nothing and reports nothing.
+
+| Found at `~/.agents/skills/<name>` | The installer |
+| --- | --- |
+| nothing | links it |
+| a link to somewhere else (an earlier clone) | repoints it |
+| a folder with identical content | replaces it by the link |
+| a folder with other content | leaves it alone and lists the skill as inactive |
+
+Claude Code does not read the shared skills folder; it sees a shared skill through a link in `~/.claude/skills`. A real folder there would hide the shared skill, so when `~/.claude/skills/<name>` is a folder identical to the repo's skill it is replaced by a link to `~/.agents/skills/<name>`. With other content it is left alone and listed as inactive: Claude Code keeps using that copy until the owner merges and deletes it. A skill folder is never backed up in place, because a backup inside a skills folder would be loaded as a second skill.
+
+**Global instructions.** `instructions.md` is linked to the file each installed agent reads: `~/.claude/CLAUDE.md` (Claude Code), `~/.codex/AGENTS.md` (Codex), `~/.pi/agent/AGENTS.md` (pi). Each link points straight at the clone.
+
+| Found at that place | The installer |
+| --- | --- |
+| nothing | links it |
+| a link to somewhere else | repoints it; the file it pointed at is not touched and not backed up. When that file's content differs from `instructions.md`, the report says so and names the file, which is left in place |
+| a file with identical content | replaces it by the link, no backup |
+| a file with other content | copies it to `<name>.bak.<timestamp>`, then replaces it, and says so in the report |
+
+No agent reads `~/.agents/AGENTS.md`, so the installer never creates it. Where it exists (an earlier setup kept the text for Codex and pi there) it is handled by the same rules and ends up as a link to `instructions.md`, so no second version of the instructions stays behind.
+
+**Copies.** A copied instructions file that no longer matches the clone is treated as a file with other content: backed up, then replaced. A copied skill folder carries a `.agent-setup-copy` marker file; a folder with the marker is refreshed, a folder without it is the owner's and is only replaced when identical.
+
+## Status line
+
+`statusline/status_line.py` is the Claude Code status line: folder name (the home folder as `~`), git branch with `*` when there are uncommitted changes (the short commit when HEAD is detached), model name, the share of the context window in use (green below 50, yellow from 50, red above 80) and used/total tokens. It reads the JSON object Claude Code gives a status line command on standard input, leaves out every part whose input is missing, and needs only Python and git.
+
+```
+agent-setup │ main* │ Opus │ 42% 84k/200k
+```
+
+## How the installer is put together
+
+```
+install.py                     parses --apply, runs every step, prints the report
+installer/context.py           Context: what every step works with
+installer/<agent>.py           one module per agent: how to merge an entry into that agent's configuration
+installer/hook_entries.py      the merge of one hook entry, shared by the agents whose configuration has the same shape
+installer/okf_needs.py         what OKF validate needs on a target, shared by the steps that wire it
+installer/links.py             link a file or folder from the clone into the home folder, or copy it
+installer/steps/<name>.py      one module per step
+```
+
+**A step** is a module in `installer/steps/` with a `run(ctx)` function. `install.py` discovers the modules in that folder and runs them in name order; there is no list to register a step in. A step does one thing, does not depend on another step having run, does not import another step (what two steps share lives in a module outside `installer/steps/`), and must be safe to run again. To add something to the setup, add one file there.
+
+**The context** (`ctx`) gives a step:
+
+- `ctx.repo`, `ctx.home`, `ctx.python`, `ctx.apply`: the clone, the home folder, the recorded interpreter, and whether changes are applied.
+- `ctx.agent_folder(agent, *parts)`: the agent's configuration folder, or `None` when the agent is not installed (already reported as inactive).
+- `ctx.show(path)`: a path for the report, with the home folder shown as `~`.
+- `ctx.program_command(*parts)`: the command line that runs a program in the clone with the recorded interpreter. The command exits 0 and prints nothing when the program's file does not exist (see below).
+- `ctx.hook_command(script)`: `ctx.program_command("hooks", script)`.
+- `ctx.runs_program(command, *parts)`: whether an existing command is this setup's entry for that program (see below).
+- `ctx.runs_hook(command, script, legacy)`: the same for `hooks/<script>`, or a legacy program it replaces.
+- `ctx.edit_json(path, mutate, what)`: merge into a JSON file. It reports the change, and on `--apply` backs the file up and writes it. It writes nothing when the result is equal to what is there, which is what makes a second run a no-op. Returns whether the file changed (or would).
+- `ctx.backup(path)`: copy a file aside before its first edit in this run (for steps that edit something other than JSON).
+- `ctx.change(description)` and `ctx.inactive(what, why)`: lines for the final report.
+
+A step never writes when `ctx.apply` is false.
+
+**The written command.** An agent treats exit status 2 from a hook that runs before a write as "block", and that is also the status of an interpreter that cannot find its script. So the installer never writes `<python> <script>`. It writes
+
+```
+<python> -c "import os,runpy,sys;p=sys.argv[1];sys.argv=sys.argv[1:];os.path.isfile(p) and runpy.run_path(p,run_name='__main__')" <script>
+```
+
+which runs the script as a program when it exists, with its standard input, output and exit status unchanged, and otherwise exits 0 without output. The text works in sh, cmd and PowerShell.
+
+An existing command is this setup's own when it names the program's path in a clone (`.../hooks/<script>`) and either has the form above, from any clone with any interpreter, or is the plain `<python> <script>` form that earlier versions wrote, with a script in the current clone or in a folder called `agent-setup`. Such an entry is replaced in place by the current command. Anything else with the same file name belongs to another tool and is left alone.
+
+**An agent module** holds what is specific to one agent's configuration. `installer/claude_code.py` has `set_hook(ctx, event, script, matcher, timeout, legacy)`, which makes Claude Code's user settings run a hook exactly once and leaves every other entry alone (the merge itself is `installer/hook_entries.py`, shared with Codex). A step for Claude Code is then a few lines; see `installer/steps/claude_code_skills_guard.py`.
+
+`installer/codex.py` has the same `set_hook` for Codex's user hooks file (`~/.codex/hooks.json`), with an optional `status_message`. Codex needs two things from the owner that the installer only reports, under "Inactive":
+
+- Hooks must be turned on: `hooks = true` under `[features]` in `~/.codex/config.toml`. The installer reads that file and never edits it.
+- Codex runs a new or changed hook only after it has been trusted once. The report says so whenever a run adds or changes a Codex entry (or would); start Codex and approve the hooks when it asks.
+
+`installer/pi.py` has `set_extension(ctx, adapter, name)`, which makes pi load one extension from `adapters/pi/`. pi loads every `.ts` file in `~/.pi/agent/extensions`, so the installer writes a small file there that imports the extension from the clone and hands it the recorded interpreter and the hooks folder. The extensions themselves stay in the clone and follow its updates. A file of the same name with other content is replaced after a backup (`<name>.bak.<timestamp>`, which pi does not load); other extensions are left alone. If the clone moves, pi reports at startup that it cannot load these files until the installer is run again; tool calls are not blocked.
+
+Steps so far:
+
+| Step | Does |
+| --- | --- |
+| `claude_code_skills_guard` | Claude Code runs the skills guard before `Write`, `Edit` and `NotebookEdit`; replaces an entry for the earlier `skills-guard` script |
+| `claude_code_session_start` | Claude Code runs `hooks/session_start.py` when a session starts or is resumed; other `SessionStart` entries are left alone |
+| `claude_code_okf_validate` | Claude Code runs OKF validate after `Write` and `Edit`; replaces an entry for the earlier `okf-validate` script; reports as inactive when no validator or no PyYAML is found (it asks the hook with `--status`) |
+| `codex_skills_guard` | Codex runs the skills guard before every tool call (the guard picks out the `apply_patch` writes); replaces an entry for the earlier `skills-guard` script |
+| `codex_session_start` | Codex runs `hooks/session_start.py` when a session starts or is resumed; other `SessionStart` entries are left alone |
+| `codex_okf_validate` | Codex runs OKF validate after `apply_patch`; replaces an entry for the earlier `okf-validate` script; reports a missing validator or PyYAML like the Claude Code step |
+| `pi_skills_guard` | pi runs the skills guard before `write` and `edit`; replaces an earlier `skills-guard.ts` extension |
+| `pi_okf_validate` | pi runs OKF validate after `write` and `edit`; replaces an earlier `okf-validate.ts` extension; reports like `claude_code_okf_validate` |
+| `pi_session_start` | pi runs `hooks/session_start.py` when a session starts or is resumed |
+| `global_instructions` | links `instructions.md` to each installed agent's global instructions file (see above) |
+| `own_skills` | links each skill in `skills/` into the shared skills folder (see above) |
+| `claude_code_status_line` | Claude Code shows the status line from the clone; this setup's own earlier entry is updated and keeps its other options; a different status line that was there before is replaced and stays in the settings backup |
+
+## pi adapter
+
+`adapters/pi/` holds three extensions. Each passes one pi event to a hook and translates the answer; none decides anything itself.
+
+| Extension | pi event | Does |
+| --- | --- | --- |
+| `skills-guard.ts` | `tool_call` for `write` and `edit` | runs `hooks/skills_guard.py`; exit 2 blocks the call with the hook's explanation |
+| `okf-validate.ts` | `tool_result` for `write` and `edit` | runs `hooks/okf_validate.py`; a block decision is added to the tool result as an error |
+| `session-start.ts` | `session_start` (startup, resume) | starts `hooks/session_start.py` without waiting for it |
+
+A missing interpreter or hook, any other exit status, a timeout or output that is not a decision lets the call through unchanged.
+
+## Tests
+
+```
+python3 -m unittest discover -s tests
+```
+
+Standard library only. Every test runs a program as a subprocess, the way an agent or the owner would, with a temporary folder standing in for the home folder (`tests/support.py`), and checks exit status, output and resulting files. The pi extensions are loaded by `tests/pi_driver.mjs`, a stand-in for pi run with `node`; those tests are skipped where `node` is missing or cannot load `.ts` files (before Node 22.18). The suite runs on GitHub for Linux, macOS and Windows on every push; Linux and macOS must pass, Windows reports without blocking.
