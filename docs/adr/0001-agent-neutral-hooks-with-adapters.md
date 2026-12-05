@@ -5,7 +5,7 @@ Status: accepted
 
 ## Context
 
-The agent setup has to behave the same in Claude Code, Codex and pi, on Omarchy, macOS, WSL and native Windows. The owner does not want to be tied to one agent, and one target (Work WSL) may only accept files copied in by hand.
+The agent setup has to behave the same in Claude Code, Codex and pi, on Linux, macOS, WSL and native Windows. The owner does not want to be tied to one agent, and some targets may only accept files copied in by hand.
 
 Claude Code offers a ready-made distribution format, the plugin: hooks, skills and a manifest in one installable unit. Making the plugin the product was the obvious alternative.
 
