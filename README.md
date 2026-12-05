@@ -33,6 +33,8 @@ installer/    the installer's parts (see below)
 install.py    the installer's entry point
 tests/        the test suite
 docs/adr/     decision records
+docs/agents/  how agents use the issue tracker (GitHub issues), the triage labels and the domain docs in this repo
+AGENTS.md     instructions for agents working in this repo (CLAUDE.md points at it)
 GLOSSARY.md   the vocabulary used in this repo
 ```
 

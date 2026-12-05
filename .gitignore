@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 *.bak.*
+# Earlier local spec and tickets: a private archive, never published
+.scratch/
