@@ -1,4 +1,4 @@
-"""Putting a file or folder from the clone in a place under the home folder:
+"""Putting a file from the clone in a place under the home folder:
 as a link where the target allows it, as a copy where it does not.
 
 A link always shows what is in the clone. A copy is refreshed by the next
@@ -9,11 +9,6 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-
-# Marks a folder as a copy made by the installer, so the next install may
-# refresh it. A folder without the marker is the owner's and is not touched
-# unless its content is identical.
-COPY_MARKER = ".agent-setup-copy"
 
 _can_symlink = None
 
@@ -27,7 +22,7 @@ def file_links_possible():
 
     Everywhere but on native Windows the answer is yes, without trying: a
     dry run then creates nothing at all. (Where a link then fails anyway,
-    place_file and place_folder fall back to a copy.) On native Windows it
+    place_file falls back to a copy.) On native Windows it
     depends on the account's rights, which can only be found out by making
     a link: that is done once, in the system's temporary folder, also in a
     dry run, and the probe is removed again. Nothing is written under the
@@ -48,12 +43,6 @@ def file_links_possible():
         finally:
             shutil.rmtree(folder, ignore_errors=True)
     return _can_symlink
-
-
-def folder_links_possible():
-    """Folders can also be linked with a directory junction on Windows,
-    which needs no special rights."""
-    return not forced_off() and (file_links_possible() or os.name == "nt")
 
 
 def link_target(path):
@@ -85,10 +74,6 @@ def same_file(path, other):
         return False
 
 
-def same_tree(folder, other):
-    return _tree(folder) == _tree(other)
-
-
 def remove(path):
     """Remove a file, a link, or a whole real folder."""
     path = str(path)
@@ -117,32 +102,6 @@ def place_file(source, destination):
     return "copy"
 
 
-def place_folder(source, destination):
-    """As place_file, for a folder. A copy carries COPY_MARKER."""
-    if exists(destination):
-        remove(destination)
-    Path(destination).parent.mkdir(parents=True, exist_ok=True)
-    if folder_links_possible():
-        try:
-            os.symlink(str(source), str(destination), target_is_directory=True)
-            return "link"
-        except OSError:
-            pass
-        if os.name == "nt":
-            try:
-                import _winapi
-
-                _winapi.CreateJunction(str(source), str(destination))
-                return "link"
-            except (ImportError, OSError):
-                pass
-    shutil.copytree(str(source), str(destination))
-    Path(destination, COPY_MARKER).write_text(
-        "Copied by the agent-setup installer; refreshed on the next install.\n", encoding="utf-8"
-    )
-    return "copy"
-
-
 def _key(path):
     return os.path.normcase(os.path.abspath(str(path)))
 
@@ -151,11 +110,3 @@ def _text(path):
     # A Windows checkout may have converted line endings.
     return Path(path).read_bytes().replace(b"\r\n", b"\n")
 
-
-def _tree(folder):
-    folder = Path(folder)
-    return {
-        path.relative_to(folder).as_posix(): _text(path)
-        for path in folder.rglob("*")
-        if path.is_file() and path.name != COPY_MARKER
-    }

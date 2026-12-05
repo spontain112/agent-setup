@@ -20,14 +20,13 @@ python3 install.py --apply    # make the changes
 - A command the installer writes does nothing when its program is gone: when the clone is moved or deleted, the hooks, the session-start program and the status line go quiet and no write is blocked, until the installer is run again from the new place.
 - Running it again is safe: it recognises its own entries and changes nothing when everything is in place. A program of another tool is never taken for one of its own, also not when it has the same file name.
 - It ends with a list of anything that is inactive on this target, and why.
-- The owner's own skills and the global instructions file are linked into place, so they always show what is in the clone. Where a link cannot be made they are copied, and the next install refreshes the copy. `AGENT_SETUP_NO_LINKS=1` forces copies. Only on native Windows does the installer have to try whether it may create links: it makes one in the system's temporary folder and removes it, also in a dry run.
+- The global instructions file is linked into place, so it always shows what is in the clone. Where a link cannot be made it is copied, and the next install refreshes the copy. `AGENT_SETUP_NO_LINKS=1` forces copies. Only on native Windows does the installer have to try whether it may create links: it makes one in the system's temporary folder and removes it, also in a dry run.
 
 ## Layout
 
 ```
 hooks/        the hooks, the session-start program, the skill linker and the updater: standalone Python programs, one file each
 statusline/   the Claude Code status line, a standalone Python program
-skills/       the owner's own skills, one folder each (none yet)
 instructions.md   the global instructions every agent reads
 adapters/     files an agent loads to reach the hooks (added with the agents that need them)
 installer/    the installer's parts (see below)
@@ -37,7 +36,7 @@ docs/adr/     decision records
 GLOSSARY.md   the vocabulary used in this repo
 ```
 
-`hooks/` and `skills/` are independent of each other and of the rest: either can be copied somewhere on its own.
+`hooks/` is independent of the rest: it can be copied somewhere on its own.
 
 ## Hooks
 
@@ -87,20 +86,11 @@ Unlike the hooks, the updater finds the clone from its own path: it acts only wh
 
 The validator needs PyYAML in the interpreter that runs the hook. Without a validator or without PyYAML the hook does nothing. `python3 hooks/okf_validate.py --status` prints what it would use: `{"validator": <path or null>, "yaml": <true or false>}`.
 
-## Skills and global instructions
+## Global instructions
 
-**Own skills.** Every folder in `skills/` with a `SKILL.md` is linked to `~/.agents/skills/<name>`, the shared skills folder, whichever agents are installed. Third-party skills are not kept in the repo. The repo holds no skill of its own yet; until one is added this step does nothing and reports nothing.
+No skills are kept in this repo; every skill comes from its own source and is installed into the shared skills folder.
 
-| Found at `~/.agents/skills/<name>` | The installer |
-| --- | --- |
-| nothing | links it |
-| a link to somewhere else (an earlier clone) | repoints it |
-| a folder with identical content | replaces it by the link |
-| a folder with other content | leaves it alone and lists the skill as inactive |
-
-Claude Code does not read the shared skills folder; it sees a shared skill through a link in `~/.claude/skills`. A real folder there would hide the shared skill, so when `~/.claude/skills/<name>` is a folder identical to the repo's skill it is replaced by a link to `~/.agents/skills/<name>`. With other content it is left alone and listed as inactive: Claude Code keeps using that copy until the owner merges and deletes it. A skill folder is never backed up in place, because a backup inside a skills folder would be loaded as a second skill.
-
-**Global instructions.** `instructions.md` is linked to the file each installed agent reads: `~/.claude/CLAUDE.md` (Claude Code), `~/.codex/AGENTS.md` (Codex), `~/.pi/agent/AGENTS.md` (pi). Each link points straight at the clone.
+`instructions.md` is linked to the file each installed agent reads: `~/.claude/CLAUDE.md` (Claude Code), `~/.codex/AGENTS.md` (Codex), `~/.pi/agent/AGENTS.md` (pi). Each link points straight at the clone.
 
 | Found at that place | The installer |
 | --- | --- |
@@ -111,7 +101,7 @@ Claude Code does not read the shared skills folder; it sees a shared skill throu
 
 No agent reads `~/.agents/AGENTS.md`, so the installer never creates it. Where it exists (an earlier setup kept the text for Codex and pi there) it is handled by the same rules and ends up as a link to `instructions.md`, so no second version of the instructions stays behind.
 
-**Copies.** A copied instructions file that no longer matches the clone is treated as a file with other content: backed up, then replaced. A copied skill folder carries a `.agent-setup-copy` marker file; a folder with the marker is refreshed, a folder without it is the owner's and is only replaced when identical.
+**Copies.** A copied instructions file that no longer matches the clone is treated as a file with other content: backed up, then replaced.
 
 ## Status line
 
@@ -129,7 +119,7 @@ installer/context.py           Context: what every step works with
 installer/<agent>.py           one module per agent: how to merge an entry into that agent's configuration
 installer/hook_entries.py      the merge of one hook entry, shared by the agents whose configuration has the same shape
 installer/okf_needs.py         what OKF validate needs on a target, shared by the steps that wire it
-installer/links.py             link a file or folder from the clone into the home folder, or copy it
+installer/links.py             link a file from the clone into the home folder, or copy it
 installer/steps/<name>.py      one module per step
 ```
 
@@ -183,7 +173,6 @@ Steps so far:
 | `pi_okf_validate` | pi runs OKF validate after `write` and `edit`; replaces an earlier `okf-validate.ts` extension; reports like `claude_code_okf_validate` |
 | `pi_session_start` | pi runs `hooks/session_start.py` when a session starts or is resumed |
 | `global_instructions` | links `instructions.md` to each installed agent's global instructions file (see above) |
-| `own_skills` | links each skill in `skills/` into the shared skills folder (see above) |
 | `claude_code_status_line` | Claude Code shows the status line from the clone; this setup's own earlier entry is updated and keeps its other options; a different status line that was there before is replaced and stays in the settings backup |
 
 ## pi adapter

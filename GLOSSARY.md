@@ -5,7 +5,7 @@ One portable setup for coding agents: the same hooks, shared skills and global i
 ## Language
 
 **Agent setup**:
-The part of the owner's setup that concerns coding agents: the hooks, skill sharing, global instructions and the owner's own skills. It travels to every target, and it is what this repo holds.
+The part of the owner's setup that concerns coding agents: the hooks, skill sharing and global instructions. It travels to every target, and it is what this repo holds.
 _Avoid_: dotfiles, my setup, hooks (when the whole is meant)
 
 **Hook**:
