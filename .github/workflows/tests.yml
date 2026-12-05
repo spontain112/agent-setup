@@ -18,7 +18,8 @@ jobs:
         python: ["3.x"]
         include:
           # The oldest supported interpreter (the macOS system Python).
-          - os: ubuntu-latest
+          # ubuntu-latest no longer offers it.
+          - os: ubuntu-24.04
             python: "3.9"
     steps:
       - uses: actions/checkout@v4

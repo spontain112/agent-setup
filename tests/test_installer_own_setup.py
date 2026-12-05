@@ -256,7 +256,7 @@ class ExistingInstructions(OwnSetupTestCase):
         self.assertIn(str(backup), result.stdout)
         self.assertLinkTo(self.shared_skill, self.skill)
         self.assertLinkTo(self.claude_skill, self.skill)
-        self.assertEqual(os.readlink(str(self.claude_skill)), str(self.shared_skill))
+        self.assertEqual(os.readlink(str(self.claude_skill)).replace("\\\\?\\", ""), str(self.shared_skill))
 
         after = self.snapshot()
         again = self.run_install("--apply")
@@ -270,7 +270,7 @@ class ExistingSkill(OwnSetupTestCase):
     def test_identical_private_copy_is_replaced_by_a_link_to_the_shared_skill(self):
         shutil.copytree(str(self.skill), str(self.claude_skill))
         self.run_install("--apply")
-        self.assertEqual(os.readlink(str(self.claude_skill)), str(self.shared_skill))
+        self.assertEqual(os.readlink(str(self.claude_skill)).replace("\\\\?\\", ""), str(self.shared_skill))
         self.assertTrue((self.claude_skill / "SKILL.md").is_file())
 
     def test_differing_private_copy_is_left_alone_and_reported(self):
