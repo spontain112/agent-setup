@@ -223,7 +223,7 @@ class StatusLine(InstallerTestCase):
             capture_output=True, env=self.env(), cwd=str(self.home), timeout=60,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.decode("utf-8"), "\x1b[36m~\x1b[0m")
+        self.assertTrue(result.stdout.decode("utf-8").endswith(":\x1b[34m~\x1b[0m"), result.stdout)
 
     def test_previous_status_line_is_replaced_reported_and_kept_in_the_backup(self):
         self.write_settings(self.existing_settings())

@@ -8,6 +8,11 @@ import unittest
 from test_installer import InstallerTestCase
 
 PATCH_MATCHER = "^apply_patch$"
+STATUS_ITEMS = (
+    '"hostname", "project-name", "git-branch", "branch-changes", "used-tokens", "context-used", '
+    '"context-window-size", "model-with-reasoning", "five-hour-limit", "weekly-limit", "estimated-thread-cost"'
+)
+CONFIG = "[features]\nhooks = true\n\n[tui]\nstatus_line = [" + STATUS_ITEMS + "]\n"
 HERDR = "bash herdr-agent-state.sh session"
 
 
@@ -18,7 +23,7 @@ class CodexTestCase(InstallerTestCase):
         self.hooks_file = self.codex / "hooks.json"
         self.config = self.codex / "config.toml"
 
-    def install_codex(self, hooks=None, config="[features]\nhooks = true\n"):
+    def install_codex(self, hooks=None, config=CONFIG):
         self.codex.mkdir(exist_ok=True)
         if hooks is not None:
             self.hooks_file.write_text(json.dumps(hooks, indent=2) + "\n", encoding="utf-8")
@@ -182,7 +187,7 @@ class CodexReport(CodexTestCase):
             with self.subTest(config=config):
                 self.config.unlink() if self.config.exists() else None
                 self.install_codex(config=config)
-                lines = [l for l in self.codex_lines(self.run_install()) if "config.toml" in l]
+                lines = [l for l in self.codex_lines(self.run_install()) if "Codex hooks" in l and "config.toml" in l]
                 self.assertEqual(len(lines), 1)
                 self.assertIn("hooks = true", lines[0])
 
@@ -196,7 +201,7 @@ class CodexReport(CodexTestCase):
         ):
             with self.subTest(config=config):
                 self.install_codex(config=config)
-                lines = [l for l in self.codex_lines(self.run_install()) if "config.toml" in l]
+                lines = [l for l in self.codex_lines(self.run_install()) if "Codex hooks" in l and "config.toml" in l]
                 self.assertEqual(lines, [])
 
     def test_missing_validator_is_reported_when_only_codex_is_installed(self):
@@ -204,6 +209,43 @@ class CodexReport(CodexTestCase):
         report = self.run_install("--apply").stdout.partition("Inactive:")[2]
         self.assertIn("OKF validate", report)
         self.assertIn("validator", report)
+
+
+class CodexStatusLine(CodexTestCase):
+    def status_lines(self, result):
+        return [line for line in self.codex_lines(result) if "status line" in line]
+
+    def test_missing_status_line_is_reported_with_the_line_to_add(self):
+        self.install_codex(config="[features]\nhooks = true\n")
+        (line,) = self.status_lines(self.run_install("--apply"))
+        self.assertIn("not set in ~/.codex/config.toml", line)
+        self.assertIn("under [tui]", line)
+        self.assertIn("status_line = [" + STATUS_ITEMS + "]", line)
+
+    def test_a_different_status_line_is_reported(self):
+        self.install_codex(config='[tui]\nstatus_line = ["model"]\n')
+        (line,) = self.status_lines(self.run_install())
+        self.assertIn("is different in", line)
+
+    def test_status_line_outside_tui_does_not_count(self):
+        self.install_codex(config="[features]\nstatus_line = [" + STATUS_ITEMS + "]\n")
+        self.assertEqual(len(self.status_lines(self.run_install())), 1)
+
+    def test_the_status_line_is_recognised_in_every_spelling(self):
+        items = STATUS_ITEMS.split(", ")
+        for config in (
+            CONFIG,
+            "tui.status_line = [" + STATUS_ITEMS + "]\n",
+            "[tui]\nstatus_line = [\n  " + ",\n  ".join(items) + ",  # trailing comma\n]\nother = 1\n",
+        ):
+            with self.subTest(config=config):
+                self.install_codex(config=config)
+                self.assertEqual(self.status_lines(self.run_install()), [])
+
+    def test_config_toml_is_never_edited(self):
+        self.install_codex(config="model = \"x\"\n")
+        self.run_install("--apply")
+        self.assertEqual(self.config.read_text(encoding="utf-8"), "model = \"x\"\n")
 
 
 class CodexAbsent(CodexTestCase):

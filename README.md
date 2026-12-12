@@ -109,7 +109,7 @@ None of the agents set up here reads `~/.agents/AGENTS.md`, so the installer nev
 
 ## Status line
 
-`statusline/status_line.py` is the Claude Code status line: folder name (the home folder as `~`), git branch with `*` when there are uncommitted changes (the short commit when HEAD is detached), model name, the share of the context window in use (green below 50, yellow from 50, red above 80) and used/total tokens. It reads the JSON object Claude Code gives a status line command on standard input, leaves out every part whose input is missing, and needs only Python and git.
+`statusline/status_line.py` is the Claude Code status line, in two rows. Row one: user@host, folder name (the home folder as `~`), git branch with `*` when there are uncommitted changes and arrows for commits ahead of and behind the upstream (the short commit when HEAD is detached), then tokens in use, a bar of the context window (green below 50%, yellow from 50, red above 80) and the window size. Row two: model name, the plan's spend limit and five-hour and seven-day usage, the session's cost and the effort level. It reads the JSON object Claude Code gives a status line command on standard input, leaves out every part whose input is missing, and needs only Python and git.
 
 ```
 agent-setup │ main* │ Opus │ 42% 84k/200k
@@ -156,9 +156,10 @@ An existing command is this setup's own when it names the program's path in a cl
 
 **An agent module** holds what is specific to one agent's configuration. `installer/claude_code.py` has `set_hook(ctx, event, script, matcher, timeout, legacy)`, which makes Claude Code's user settings run a hook exactly once and leaves every other entry alone (the merge itself is `installer/hook_entries.py`, shared with Codex). A step for Claude Code is then a few lines; see `installer/steps/claude_code_skills_guard.py`.
 
-`installer/codex.py` has the same `set_hook` for Codex's user hooks file (`~/.codex/hooks.json`), with an optional `status_message`. Codex needs two things from the owner that the installer only reports, under "Inactive":
+`installer/codex.py` has the same `set_hook` for Codex's user hooks file (`~/.codex/hooks.json`), with an optional `status_message`. Codex needs three things from the owner that the installer only reports, under "Inactive":
 
 - Hooks must be turned on: `hooks = true` under `[features]` in `~/.codex/config.toml`. The installer reads that file and never edits it.
+- The status line: Codex builds it from a list of built-in items under `[tui]` in `~/.codex/config.toml`, not from a program. The report gives the `status_line = [...]` line to put there when it is missing or different; the list is `STATUS_LINE` in `installer/codex.py`, laid out like the Claude Code status line.
 - Codex runs a new or changed hook only after it has been trusted once. The report says so whenever a run adds or changes a Codex entry (or would); start Codex and approve the hooks when it asks.
 
 `installer/pi.py` has `set_extension(ctx, adapter, name)`, which makes pi load one extension from `adapters/pi/`. pi loads every `.ts` file in `~/.pi/agent/extensions`, so the installer writes a small file there that imports the extension from the clone and hands it the recorded interpreter and the hooks folder. The extensions themselves stay in the clone and follow its updates. A file of the same name with other content is replaced after a backup (`<name>.bak.<timestamp>`, which pi does not load); other extensions are left alone. If the clone moves, pi reports at startup that it cannot load these files until the installer is run again; tool calls are not blocked.
@@ -179,6 +180,7 @@ Steps so far:
 | `global_instructions` | links `instructions.md` to each installed agent's global instructions file (see above) |
 | `gemini_context_file` | Gemini CLI reads `AGENTS.md` as well as `GEMINI.md`: both names are added to `context.fileName` in `~/.gemini/settings.json`, other names and settings are kept (see above) |
 | `claude_code_status_line` | Claude Code shows the status line from the clone; this setup's own earlier entry is updated and keeps its other options; a different status line that was there before is replaced and stays in the settings backup |
+| `codex_status_line` | reports the `status_line` line to put under `[tui]` in `~/.codex/config.toml` when it is missing or different (see above); the file itself is not edited |
 
 ## pi adapter
 

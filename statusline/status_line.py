@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
-"""Claude Code status line: folder, branch, model, context use.
+"""Claude Code status line, two rows:
 
-    ~ │ main* │ Opus │ 42% 84k/200k
+    me@box:project (main* ↑1) │ Tokens:84k [████░░░░] 42%/200k
+    Opus 5.5 (1M) │ 5h 24% │ 7d 41% │ session $0.28 │ effort high
 
 Reads the JSON object Claude Code gives a status line command on standard
-input and prints one line, without a trailing newline:
+input and prints, without a trailing newline:
 
-- the name of the current folder (the home folder is shown as ~)
-- the git branch, or the short commit when HEAD is detached, with * when
-  the working tree has changes; left out outside a git repository
-- the model's display name
-- the share of the context window in use, green below 50, yellow from 50,
-  red above 80, followed by used/total tokens
+- row one: user@host, the name of the current folder (the home folder is
+  shown as ~), and the git branch (the short commit when HEAD is
+  detached) with * when the working tree has changes and arrows for
+  commits ahead of and behind the upstream; then the context window:
+  tokens in use, a bar and the share in use, green below 50, yellow from
+  50, red above 80, with the window size
+- row two: the model's name, with (1M) for a window of a million tokens;
+  the plan's spend limit and five-hour and seven-day usage; the session's
+  cost; the effort level
 
-Every part whose input is missing is left out. Standard library only; the
-only other program it runs is git. It replaces a bash and jq one-liner and
-prints the same bytes for the same input.
+Every part whose input is missing is left out, and row two when all of
+it is. Standard library only; the only other program it runs is git.
 """
+import getpass
 import json
 import math
 import os
+import socket
 import subprocess
 import sys
 
@@ -215,6 +220,120 @@ def tokens(context):
 
 # ---- the line ----------------------------------------------------------
 
+BAR_WIDTH = 20
+ORANGE = "38;5;208"
+LAVENDER = "38;5;146"
+LABEL = "38;5;108"
+VALUE = "38;5;117"
+
+
+def user_at_host():
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = ""
+    host = socket.gethostname().split(".")[0]
+    if user and host:
+        return user + "@" + host
+    return user or host
+
+
+def ahead_behind(folder):
+    """Arrows for commits ahead of and behind the upstream: \u21911 \u21932."""
+    counts = git(folder, "rev-list", "--left-right", "--count", "@{upstream}...HEAD")
+    if not counts:
+        return ""
+    try:
+        behind, ahead = (int(n) for n in counts.split())
+    except ValueError:
+        return ""
+    marks = []
+    if ahead:
+        marks.append("\u2191%d" % ahead)
+    if behind:
+        marks.append("\u2193%d" % behind)
+    return " ".join(marks)
+
+
+def location(folder):
+    """user@host:folder (branch* \u21911)"""
+    who = user_at_host()
+    part = (paint(GREEN, who) + ":") if who else ""
+    part += paint(BLUE, folder_name(folder))
+    name = branch(folder)
+    if name:
+        marks = ahead_behind(folder)
+        part += " " + paint(LAVENDER, "(" + name + (" " + marks if marks else "") + ")")
+    return part
+
+
+def bar(shown, colour):
+    """A bar BAR_WIDTH cells wide, filled to the percentage."""
+    try:
+        amount = max(0, min(100, int(shown)))
+    except ValueError:
+        amount = 0
+    filled = round_half_up(amount * BAR_WIDTH / 100)
+    if amount and not filled:
+        filled = 1
+    return (paint(DIM, "[") + paint(colour, "\u2588" * filled)
+            + paint(DIM, "\u2591" * (BAR_WIDTH - filled) + "]"))
+
+
+def context_part(data, used):
+    """Tokens:84k [\u2588\u2588\u2591\u2591] 42%/200k"""
+    shown = percent(used)
+    colour = percent_colour(shown)
+    try:
+        count = tokens(field(data, "context_window"))
+    except TypeError:
+        count = ""
+    used_text, _, size_text = count.partition("/")
+    part = ""
+    if used_text:
+        part += paint(colour, "Tokens:" + used_text) + " "
+    part += bar(shown, colour) + " " + paint(colour, shown + "%" + ("/" + size_text if size_text else ""))
+    return part
+
+
+def model_name(data):
+    """The model's name, with (1M) added for a window of a million tokens
+    or more when the name does not already say so."""
+    model = text(first_present(lambda: field(data, "model", "display_name")))
+    if not model:
+        return ""
+    size = first_present(lambda: field(data, "context_window", "context_window_size"))
+    if is_number(size) and size >= 1000000 and "1M" not in model:
+        model += " (" + token_count(size) + ")"
+    return model
+
+
+def labelled(label, value):
+    return paint(LABEL, label) + " " + paint(VALUE, value)
+
+
+def money(amount):
+    return "$%.2f" % amount
+
+
+def limits(data):
+    """Plan usage: the spend limit when there is one, else the five-hour
+    and seven-day shares."""
+    parts = []
+    spend = first_present(lambda: field(data, "rate_limits", "spend_limit"))
+    if isinstance(spend, dict):
+        used_usd, limit_usd = spend.get("used_usd"), spend.get("limit_usd")
+        share = spend.get("used_percentage")
+        if is_number(used_usd) and is_number(limit_usd):
+            parts.append(labelled("spend", "$%.0f/$%.0f" % (used_usd, limit_usd)))
+        elif is_number(share):
+            parts.append(labelled("spend", percent(share) + "%"))
+    for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
+        share = first_present(lambda: field(data, "rate_limits", key, "used_percentage"))
+        if is_number(share):
+            parts.append(labelled(label, percent(share) + "%"))
+    return parts
+
 
 def status_line(raw):
     try:
@@ -223,28 +342,30 @@ def status_line(raw):
         data = None
 
     folder = text(first_present(lambda: field(data, "workspace", "current_dir"), lambda: field(data, "cwd")))
-    model = text(first_present(lambda: field(data, "model", "display_name")))
-    used = first_present(lambda: field(data, "context_window", "used_percentage"))
     if not folder:
         folder = current_folder()
 
-    parts = [paint(CYAN, folder_name(folder))]
-    branch_name = branch(folder)
-    if branch_name:
-        parts.append(paint(MAGENTA, branch_name))
-    if model:
-        parts.append(paint(BLUE, model))
+    first = [location(folder)]
+    used = first_present(lambda: field(data, "context_window", "used_percentage"))
     if text(used):
-        shown = percent(used)
-        part = paint(percent_colour(shown), shown + "%")
-        try:
-            count = tokens(field(data, "context_window"))
-        except TypeError:
-            count = ""
-        if count:
-            part += " " + paint(DIM, count)
-        parts.append(part)
-    return SEPARATOR.join(parts)
+        first.append(context_part(data, used))
+
+    second = []
+    model = model_name(data)
+    if model:
+        second.append(paint(ORANGE, model))
+    second.extend(limits(data))
+    cost = first_present(lambda: field(data, "cost", "total_cost_usd"))
+    if is_number(cost):
+        second.append(labelled("session", money(cost)))
+    effort = text(first_present(lambda: field(data, "effort", "level")))
+    if effort:
+        second.append(labelled("effort", effort))
+
+    lines = [SEPARATOR.join(first)]
+    if second:
+        lines.append(SEPARATOR.join(second))
+    return "\n".join(lines)
 
 
 def main():

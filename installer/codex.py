@@ -2,8 +2,10 @@
 
 Steps call the helpers here; each helper touches only the entry it is asked
 about and leaves everything else in the file alone. Codex's own
-configuration (config.toml) is read, never edited.
+configuration (config.toml) is read, never edited: what this setup wants
+there is reported for the owner to add.
 """
+import json
 import re
 
 from installer import hook_entries
@@ -77,3 +79,59 @@ def _hooks_turned_on(config):
         ):
             return True
     return False
+
+
+# Codex's status line is a list of built-in items under [tui] in
+# config.toml, laid out like the Claude Code status line in this clone:
+# where, context window, then model, effort and usage. Codex leaves out an
+# item it has no value for.
+STATUS_LINE = [
+    "hostname",
+    "project-name",
+    "git-branch",
+    "branch-changes",
+    "used-tokens",
+    "context-used",
+    "context-window-size",
+    "model-with-reasoning",
+    "five-hour-limit",
+    "weekly-limit",
+    "estimated-thread-cost",
+]
+
+
+def status_line_setting():
+    """The line to put under [tui] in config.toml."""
+    return "status_line = " + json.dumps(STATUS_LINE)
+
+
+def status_line(config):
+    """The status_line list under [tui] in config.toml, None when it is not
+    set or cannot be read. A small line reader, like _hooks_turned_on."""
+    try:
+        lines = config.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return None
+    section = ""
+    value = None
+    for line in lines:
+        stripped = line.split("#", 1)[0].strip()
+        if value is not None:
+            value += " " + stripped
+        elif stripped.startswith("["):
+            section = stripped.strip("[] \t")
+            continue
+        else:
+            match = re.match(r"(tui\.)?status_line\s*=\s*(.*)$", stripped)
+            if not match or (section, bool(match.group(1))) not in (("tui", False), ("", True)):
+                continue
+            value = match.group(2)
+        if value.count("[") <= value.count("]"):
+            break
+    if value is None:
+        return None
+    try:
+        items = json.loads(re.sub(r",\s*\]", "]", value))
+    except ValueError:
+        return None
+    return items if isinstance(items, list) else None
