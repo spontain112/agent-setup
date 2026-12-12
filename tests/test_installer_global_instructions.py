@@ -87,6 +87,11 @@ class RepoContent(unittest.TestCase):
         # The OKF skills live only in the OKF repo, so no global rule names them.
         self.assertNotIn(b"okf", text(REPO / "instructions.md").lower())
 
+    def test_the_instructions_file_is_never_blank(self):
+        # omarchy-agent-instructions writes its header into a blank shared
+        # file, through the ~/.agents/AGENTS.md link, dirtying the clone.
+        self.assertTrue(text(REPO / "instructions.md").strip())
+
 
 @needs_symlinks
 class FreshHome(InstructionsTestCase):
