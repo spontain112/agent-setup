@@ -25,11 +25,12 @@ CLONE_NAME = "agent-setup"
 
 
 class Context:
-    def __init__(self, repo, home, python, apply):
+    def __init__(self, repo, home, python, apply, herdr=False):
         self.repo = Path(repo)  # the clone
         self.home = Path(home)
         self.python = str(python)  # the interpreter the hooks will run with
         self.apply = apply
+        self.herdr = herdr
         self._changes = []
         self._inactive = []
         self._backed_up = {}

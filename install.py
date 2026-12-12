@@ -25,9 +25,10 @@ from installer.context import Context  # noqa: E402
 def main():
     parser = argparse.ArgumentParser(description="Install the agent setup on this target.")
     parser.add_argument("--apply", action="store_true", help="make the changes (default: report only)")
+    parser.add_argument("--herdr", action="store_true", help="include Herdr's shared skill and agent integrations")
     args = parser.parse_args()
 
-    ctx = Context(repo=REPO, home=Path.home(), python=sys.executable, apply=args.apply)
+    ctx = Context(repo=REPO, home=Path.home(), python=sys.executable, apply=args.apply, herdr=args.herdr)
 
     # Every module in installer/steps is one step. Steps are independent:
     # each checks one thing and changes at most that.

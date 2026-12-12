@@ -22,6 +22,32 @@ python3 install.py --apply    # make the changes
 - It ends with a list of anything that is inactive on this target, and why.
 - The global instructions file is linked into place, so it always shows what is in the clone. Where a link cannot be made it is copied, and the next install refreshes the copy. `AGENT_SETUP_NO_LINKS=1` forces copies. Only on native Windows does the installer have to try whether it may create links: it makes one in the system's temporary folder and removes it, also in a dry run.
 
+## Optional Herdr integrations
+
+Install the Herdr terminal CLI and open each agent once to create its configuration folder.
+Run these commands from this clone on a machine that uses Herdr.
+
+```
+python3 install.py --herdr           # preview the normal setup plus Herdr
+python3 install.py --herdr --apply   # apply both
+herdr integration status
+```
+
+The installer uses `herdr --skill` to create `~/.agents/skills/herdr/SKILL.md`.
+It leaves an existing skill or link in place and reports differences. The normal
+session-start linker makes the skill available to Claude Code.
+
+The installer checks Claude Code, Codex, pi, Antigravity CLI, Copilot CLI and
+OpenCode in their default config folders. It uses the installed Herdr version
+to generate missing or outdated integrations. For Claude Code and Codex it
+generates the hook in a temporary home and merges the session entry into the
+real settings. This preserves Codex's hook setting and replaces paths from a
+previous home. Review new Codex hooks with `/hooks`.
+
+Run the same command after adding an agent or updating Herdr. The daily
+updater runs the normal installer without `--herdr`. Terminal preferences and
+session data stay outside this repo.
+
 ## Layout
 
 ```
@@ -118,7 +144,7 @@ agent-setup │ main* │ Opus │ 42% 84k/200k
 ## How the installer is put together
 
 ```
-install.py                     parses --apply, runs every step, prints the report
+install.py                     parses --apply and --herdr, runs every step, prints the report
 installer/context.py           Context: what every step works with
 installer/<agent>.py           one module per agent: how to merge an entry into that agent's configuration
 installer/hook_entries.py      the merge of one hook entry, shared by the agents whose configuration has the same shape
@@ -177,6 +203,7 @@ Steps so far:
 | `pi_skills_guard` | pi runs the skills guard before `write` and `edit`; replaces an earlier `skills-guard.ts` extension |
 | `pi_okf_validate` | pi runs OKF validate after `write` and `edit`; replaces an earlier `okf-validate.ts` extension; reports like `claude_code_okf_validate` |
 | `pi_session_start` | pi runs `hooks/session_start.py` when a session starts or is resumed |
+| `herdr` | With `--herdr`, install the shared skill and integrations for detected agents |
 | `global_instructions` | links `instructions.md` to each installed agent's global instructions file (see above) |
 | `gemini_context_file` | Gemini CLI reads `AGENTS.md` as well as `GEMINI.md`: both names are added to `context.fileName` in `~/.gemini/settings.json`, other names and settings are kept (see above) |
 | `claude_code_status_line` | Claude Code shows the status line from the clone; this setup's own earlier entry is updated and keeps its other options; a different status line that was there before is replaced and stays in the settings backup |
