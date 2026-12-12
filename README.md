@@ -92,7 +92,7 @@ The validator needs PyYAML in the interpreter that runs the hook. Without a vali
 
 No skills are kept in this repo; every skill comes from its own source and is installed into the shared skills folder.
 
-`instructions.md` is linked to the file each installed agent reads: `~/.claude/CLAUDE.md` (Claude Code), `~/.codex/AGENTS.md` (Codex), `~/.pi/agent/AGENTS.md` (pi). Each link points straight at the clone.
+`instructions.md` is linked to the file each installed agent reads: `~/.claude/CLAUDE.md` (Claude Code), `~/.codex/AGENTS.md` (Codex), `~/.pi/agent/AGENTS.md` (pi), `~/.gemini/GEMINI.md` (Gemini CLI). Each link points straight at the clone.
 
 | Found at that place | The installer |
 | --- | --- |
@@ -102,6 +102,8 @@ No skills are kept in this repo; every skill comes from its own source and is in
 | a file with other content | copies it to `<name>.bak.<timestamp>`, then replaces it, and says so in the report |
 
 No agent reads `~/.agents/AGENTS.md`, so the installer never creates it. Where it exists (an earlier setup kept the text for Codex and pi there) it is handled by the same rules and ends up as a link to `instructions.md`, so no second version of the instructions stays behind.
+
+**Project instructions in Gemini CLI.** Codex and pi read a project's `AGENTS.md` themselves, and Claude Code reads it through a `CLAUDE.md` that imports it. Gemini CLI looks only for `GEMINI.md` unless its settings name other files, so the `gemini_context_file` step adds `AGENTS.md` and `GEMINI.md` to `context.fileName` in `~/.gemini/settings.json`, keeping any names already there. Gemini CLI's hooks are not wired yet.
 
 **Copies.** A copied instructions file that no longer matches the clone is treated as a file with other content: backed up, then replaced.
 
@@ -175,6 +177,7 @@ Steps so far:
 | `pi_okf_validate` | pi runs OKF validate after `write` and `edit`; replaces an earlier `okf-validate.ts` extension; reports like `claude_code_okf_validate` |
 | `pi_session_start` | pi runs `hooks/session_start.py` when a session starts or is resumed |
 | `global_instructions` | links `instructions.md` to each installed agent's global instructions file (see above) |
+| `gemini_context_file` | Gemini CLI reads `AGENTS.md` as well as `GEMINI.md`: both names are added to `context.fileName` in `~/.gemini/settings.json`, other names and settings are kept (see above) |
 | `claude_code_status_line` | Claude Code shows the status line from the clone; this setup's own earlier entry is updated and keeps its other options; a different status line that was there before is replaced and stays in the settings backup |
 
 ## pi adapter

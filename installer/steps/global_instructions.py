@@ -15,6 +15,7 @@ AGENTS = (
     ("Claude Code", (".claude",), "CLAUDE.md"),
     ("Codex", (".codex",), "AGENTS.md"),
     ("pi", (".pi", "agent"), "AGENTS.md"),
+    ("Gemini CLI", (".gemini",), "GEMINI.md"),
 )
 
 # No agent reads this file, so it is never created. Earlier setups kept the
