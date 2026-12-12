@@ -101,7 +101,7 @@ No skills are kept in this repo; every skill comes from its own source and is in
 | a file with identical content | replaces it by the link, no backup |
 | a file with other content | copies it to `<name>.bak.<timestamp>`, then replaces it, and says so in the report |
 
-No agent reads `~/.agents/AGENTS.md`, so the installer never creates it. Where it exists (an earlier setup kept the text for Codex and pi there) it is handled by the same rules and ends up as a link to `instructions.md`, so no second version of the instructions stays behind.
+None of the agents set up here reads `~/.agents/AGENTS.md`, so the installer never creates it. Some other agents do read it, and Omarchy's `omarchy agent instructions` treats it as the one shared file it links every agent's instructions to. Where it exists (an earlier setup or Omarchy put it there) it is handled by the same rules and ends up as a link to `instructions.md`, so no second version of the instructions stays behind and Omarchy's links reach the same file. Omarchy writes its own header into that shared file when it is blank, which would leave the clone with local changes, so `instructions.md` is never left empty.
 
 **Project instructions in Gemini CLI.** Codex and pi read a project's `AGENTS.md` themselves, and Claude Code reads it through a `CLAUDE.md` that imports it. Gemini CLI looks only for `GEMINI.md` unless its settings name other files, so the `gemini_context_file` step adds `AGENTS.md` and `GEMINI.md` to `context.fileName` in `~/.gemini/settings.json`, keeping any names already there. Gemini CLI's hooks are not wired yet.
 
