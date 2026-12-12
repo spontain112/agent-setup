@@ -83,8 +83,9 @@ class InstructionsTestCase(TempHomeTestCase):
 
 
 class RepoContent(unittest.TestCase):
-    def test_the_instructions_file_holds_the_okf_rules(self):
-        self.assertIn(b"## OKF knowledge bundle", text(REPO / "instructions.md"))
+    def test_the_instructions_file_leaves_okf_to_its_own_project(self):
+        # The OKF skills live only in the OKF repo, so no global rule names them.
+        self.assertNotIn(b"okf", text(REPO / "instructions.md").lower())
 
 
 @needs_symlinks
