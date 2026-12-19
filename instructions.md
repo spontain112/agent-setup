@@ -13,3 +13,7 @@ Built-in memory is for what only you need. "Remember this" from the user means s
 ## A long session gets tired
 
 Judgement drops and each turn costs more as a session grows. Do the thinking work while the session is fresh. When it has run long, finish the job in hand, write a handoff where the next session reads it, and ask for a clean start. Don't lean on auto compaction to carry you. Grunt work can run longer.
+
+## Checks for facts, examples for taste
+
+A rule that can be right or wrong belongs in code: a test, a check, a hook or a component. Don't write it as prose. For a matter of taste, point to an example the person has chosen, rather than a rule that describes it. Where no chosen example exists, ask for one or offer two to choose from, instead of falling back on the usual choice.
