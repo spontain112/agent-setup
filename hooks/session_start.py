@@ -11,8 +11,9 @@ text for the agent to read (ADR 0002). They run only when the owner opted
 in (`session_context` in ~/.config/agent-setup/settings.json, which
 `install.py --session-context` sets) and the input is a known agent's:
 Claude Code and Codex send `session_id`, the Antigravity CLI (agy) sends
-`conversationId`. A context task gets {"session_id": ..., "cwd": ...} on
-standard input. What they print is joined and wrapped once, in the shape
+`conversationId`. Without the opt-in the input is not read. A context
+task gets {"session_id": ..., "cwd": ...} on standard input, in UTF-8.
+What they print is joined and wrapped once, in the shape
 that agent reads; with nothing to say this program prints nothing.
 
 All tasks together get a fixed amount of time, context tasks a shorter
@@ -57,6 +58,11 @@ CONTEXT_TIME_LIMIT = 6.0
 # Characters of context at most; what comes after is cut off.
 CONTEXT_LIMIT = 8000
 
+# Seconds and bytes of the agent's input read at most. An agent that
+# leaves its end open must not hold the session start.
+INPUT_TIME_LIMIT = 2.0
+INPUT_LIMIT = 1 << 20
+
 # Context tasks never wait for a password or a question.
 QUIET = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
          "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
@@ -75,6 +81,33 @@ def opted_in():
         return json.loads(path.read_text(encoding="utf-8")).get("session_context") is True
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def read_input(seconds_left):
+    """The agent's input as text (UTF-8, whatever the console uses), or ""
+    when it does not end in time. Read from the file descriptor in a
+    daemon thread, so an input that never ends is simply left behind."""
+    chunks = []
+
+    def read():
+        try:
+            size = 0
+            while size < INPUT_LIMIT:
+                chunk = os.read(sys.stdin.fileno(), 65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+            chunks.append(None)  # ended
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(max(0.0, seconds_left))
+    if reader.is_alive() or not chunks or chunks[-1] is not None:
+        return ""
+    return b"".join(chunks[:-1]).decode("utf-8", "replace")
 
 
 def normalised(text):
@@ -108,8 +141,9 @@ def wrapped(shape, text):
 class ContextTask:
     """One context task, started at once and read in a thread of its own."""
 
-    def __init__(self, program, args, payload):
+    def __init__(self, program, args, payload, deadline):
         self.output = None
+        self.expired = False
         options = {}
         if os.name == "nt":
             options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -122,6 +156,15 @@ class ContextTask:
         )
         self.thread = threading.Thread(target=self._read, args=(payload,), daemon=True)
         self.thread.start()
+        # The deadline holds on its own, also while silent tasks still run.
+        self.timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._expire)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def _expire(self):
+        if self.process.poll() is None:
+            self.expired = True
+            self.kill()
 
     def _read(self, payload):
         try:
@@ -133,7 +176,8 @@ class ContextTask:
 
     def finish(self, deadline):
         self.thread.join(max(0.0, deadline - time.monotonic()))
-        if self.thread.is_alive():
+        self.timer.cancel()
+        if self.thread.is_alive() or self.expired:
             self.kill()
             self.thread.join(1.0)
             return ""
@@ -156,14 +200,14 @@ class ContextTask:
             pass
 
 
-def start_context(folder, payload):
+def start_context(folder, payload, deadline):
     started = []
     for task in CONTEXT_TASKS:
         program = os.path.join(folder, task[0])
         if not os.path.isfile(program):
             continue
         try:
-            started.append(ContextTask(program, task[1:], payload))
+            started.append(ContextTask(program, task[1:], payload, deadline))
         except (OSError, subprocess.SubprocessError):
             pass
     return started
@@ -193,8 +237,12 @@ def main():
     deadline = start + seconds("AGENT_SETUP_SESSION_START_TIMEOUT", TIME_LIMIT)
     context_deadline = min(deadline, start + seconds("AGENT_SETUP_CONTEXT_TIMEOUT", CONTEXT_TIME_LIMIT))
 
-    shape, payload = normalised(sys.stdin.read())
-    tasks = start_context(folder, payload) if shape and opted_in() else []
+    tasks, shape = [], None
+    if opted_in():  # otherwise the input is not even read
+        wait = min(INPUT_TIME_LIMIT, context_deadline - time.monotonic())
+        shape, payload = normalised(read_input(wait))
+        if shape:
+            tasks = start_context(folder, payload, context_deadline)
     run_silent(folder, deadline)
     texts = [t.finish(context_deadline) for t in tasks]
     text = "\n\n".join(t for t in texts if t)[:CONTEXT_LIMIT]

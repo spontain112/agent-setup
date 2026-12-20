@@ -20,4 +20,4 @@ A rule that can be right or wrong belongs in code: a test, a check, a hook or a 
 
 ## Worktrees
 
-Make a git worktree with `python3 ~/Projects/agent-setup/hooks/worktree.py create <branch>` (use the agent-setup clone's own path if it lives elsewhere), so every worktree lands in one folder, and remove it with `git worktree remove` once its branch is merged.
+Make a git worktree with `python3 ~/Projects/agent-setup/hooks/worktree.py create <branch>` (use the agent-setup clone's own path if it lives elsewhere), so every worktree lands in one folder. Once its branch is merged, remove a worktree you made yourself with `git worktree remove`; anyone else's only when the user agrees.

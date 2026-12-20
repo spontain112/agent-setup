@@ -22,7 +22,6 @@ before they are printed. Standard library only.
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 import unicodedata
@@ -33,6 +32,9 @@ MAX_LINES = 20
 MAX_FIELD = 120
 QUIET = {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GCM_INTERACTIVE": "never",
          "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
+# Inherited, these would make git look at another repo than the folder given.
+GIT_SELECTION = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR",
+                 "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE")
 
 
 def clean(value, limit=MAX_FIELD):
@@ -51,12 +53,34 @@ def show_folder(path):
     return clean(path)
 
 
+def find(name):
+    """The program `name` from an absolute folder on PATH, or None. Unlike
+    shutil.which it never looks in the current folder (Windows does) or in
+    a relative PATH entry, where a repo could plant a program of that name."""
+    if os.path.isabs(name):
+        return name if os.path.isfile(name) else None
+    endings = [""]
+    if os.name == "nt":
+        endings = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip('"')
+        if not folder or not os.path.isabs(folder):
+            continue
+        for ending in endings:
+            candidate = os.path.join(folder, name + ending)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
 def run(args, cwd):
     """Standard output of a command, or None when it fails or is missing."""
-    program = shutil.which(args[0])
+    program = find(args[0])
     if program is None:
         return None
     env = dict(os.environ, **QUIET)
+    for name in GIT_SELECTION:
+        env.pop(name, None)
     try:
         result = subprocess.run(
             [program] + args[1:], cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
@@ -183,7 +207,8 @@ def herdr_folders():
     if os.environ.get("HERDR_ENV") != "1":
         return []
     program = os.environ.get("HERDR_BIN_PATH")
-    out = run([program if program and os.path.isfile(program) else "herdr", "agent", "list"], ".")
+    named = program and os.path.isabs(program) and os.path.isfile(program)
+    out = run([program if named else "herdr", "agent", "list"], ".")
     try:
         agents = json.loads(out).get("result", {}).get("agents", []) if out else []
     except (ValueError, AttributeError):
@@ -247,7 +272,7 @@ def session(data):
     lines = candidates(repo, busy=[cwd] + herdr_folders())
     if not lines:
         return ""
-    return "\n".join(["Worktrees of this repo that look done with:"] + lines + [ADVICE])
+    return "\n".join(["Worktrees of this repo that look done with. " + ADVICE] + lines)
 
 
 def sweep(folders):
@@ -257,7 +282,7 @@ def sweep(folders):
             repos.append(folder)
         elif folder.is_dir():
             repos.extend(sorted(p.parent for p in folder.glob("*/.git") if p.is_dir()))
-    busy = herdr_folders()
+    busy = [os.getcwd()] + herdr_folders()
     blocks = []
     for repo in repos:
         lines = candidates(repo, busy)
@@ -265,7 +290,7 @@ def sweep(folders):
             blocks.append("\n".join(["%s:" % show_folder(repo)] + lines))
     if not blocks:
         return ""
-    return "\n\n".join(["Worktrees that look done with:"] + blocks + [ADVICE])
+    return "\n\n".join(["Worktrees that look done with. " + ADVICE] + blocks)
 
 
 def main():
@@ -274,7 +299,7 @@ def main():
     if args[:1] == ["--all"]:
         text = sweep(args[1:])
     else:
-        text = session(json.load(sys.stdin))
+        text = session(json.loads(sys.stdin.buffer.read().decode("utf-8")))
     if text:
         print(text)
 

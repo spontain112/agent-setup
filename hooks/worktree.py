@@ -15,7 +15,8 @@ The root is Herdr's worktree folder, ~/.herdr/worktrees, inside Herdr
 
 `create` asks Herdr (`herdr worktree create`) inside Herdr, and git
 (`git worktree add`) otherwise. A branch that exists is checked out; a new
-one starts at REF, or at the current commit. Removing a worktree after its
+one starts at REF, or at the current commit, both read in the checkout it
+is run from. A name Windows reserves (aux, con, nul...) gets a leading "_". Removing a worktree after its
 branch is merged is left to `git worktree remove` or `herdr worktree
 remove`. Standard library only.
 """
@@ -23,7 +24,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -35,8 +35,28 @@ class Failed(Exception):
     pass
 
 
+def find(name):
+    """The program `name` from an absolute folder on PATH, or None. Unlike
+    shutil.which it never looks in the current folder (Windows does) or in
+    a relative PATH entry, where a repo could plant a program of that name."""
+    if os.path.isabs(name):
+        return name if os.path.isfile(name) else None
+    endings = [""]
+    if os.name == "nt":
+        endings = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip('"')
+        if not folder or not os.path.isabs(folder):
+            continue
+        for ending in endings:
+            candidate = os.path.join(folder, name + ending)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
 def run(args, cwd, check=True):
-    program = shutil.which(args[0])
+    program = find(args[0])
     if program is None:
         raise Failed("%s is not installed" % args[0])
     result = subprocess.run(
@@ -72,8 +92,13 @@ def root():
     return Path(os.path.expanduser(configured)) if isinstance(configured, str) and configured else default
 
 
+# Names Windows keeps for devices, with or without an extension.
+RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"%s%d" % (p, n) for p in ("COM", "LPT") for n in range(1, 10)}
+
+
 def folder_name(text):
-    return re.sub(r"[^\w.-]+", "-", text).strip("-.") or "worktree"
+    name = re.sub(r"[^\w.-]+", "-", text).strip("-.") or "worktree"
+    return "_" + name if name.split(".")[0].upper() in RESERVED else name
 
 
 def free_folder(repo, branch):
@@ -85,23 +110,30 @@ def free_folder(repo, branch):
     return path
 
 
-def create(repo, branch, path, base):
-    if inside_herdr():
-        program = os.environ.get("HERDR_BIN_PATH")
-        args = [program if program and os.path.isfile(program) else "herdr", "worktree", "create",
-                "--cwd", str(repo), "--branch", branch, "--path", str(path), "--no-focus"]
-        if base:
-            args += ["--base", base]
-        run(args, repo)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    exists = run(["git", "rev-parse", "--verify", "--quiet", "refs/heads/" + branch], repo, check=False)
+def create(here, branch, path, base):
+    """Create the worktree from the caller's checkout `here`: a new branch
+    starts at its commit, and a relative base (HEAD~1) is read there."""
+    exists = run(["git", "rev-parse", "--verify", "--quiet", "refs/heads/" + branch], here, check=False)
     if exists.returncode == 0:
         if base:
             raise Failed("branch %s exists already; --base is only for a new branch" % branch)
-        run(["git", "worktree", "add", str(path), branch], repo)
+        start = None
     else:
-        run(["git", "worktree", "add", "-b", branch, str(path)] + ([base] if base else []), repo)
+        start = run(["git", "rev-parse", "--verify", "--quiet", (base or "HEAD") + "^{commit}"], here).stdout.strip()
+    if inside_herdr():
+        program = os.environ.get("HERDR_BIN_PATH")
+        named = program and os.path.isabs(program) and os.path.isfile(program)
+        args = [program if named else "herdr", "worktree", "create",
+                "--cwd", str(here), "--branch", branch, "--path", str(path), "--no-focus"]
+        if start:
+            args += ["--base", start]
+        run(args, here)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if start:
+        run(["git", "worktree", "add", "-b", branch, str(path), start], here)
+    else:
+        run(["git", "worktree", "add", str(path), branch], here)
 
 
 def main():
@@ -113,10 +145,10 @@ def main():
     make.add_argument("--base", help="where a new branch starts (default: the current commit)")
     args = parser.parse_args()
     try:
-        repo = main_checkout(Path.cwd())
-        path = free_folder(repo, args.branch)
+        here = Path.cwd()
+        path = free_folder(main_checkout(here), args.branch)
         if args.command == "create":
-            create(repo, args.branch, path, args.base)
+            create(here, args.branch, path, args.base)
     except Failed as error:
         sys.stderr.write("worktree.py: %s\n" % error)
         return 1

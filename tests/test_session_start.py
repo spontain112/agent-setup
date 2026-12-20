@@ -100,7 +100,8 @@ class Context(SessionStartTestCase):
 
     ECHO = (
         "import json, os, sys\n"
-        "data = json.load(sys.stdin)\n"
+        "data = json.loads(sys.stdin.buffer.read().decode('utf-8'))\n"
+        "sys.stdout.reconfigure(encoding='utf-8')\n"
         "print('session=%s cwd=%s prompt=%s' % (data['session_id'], data['cwd'],"
         " os.environ.get('GIT_TERMINAL_PROMPT')))\n"
     )
@@ -174,19 +175,84 @@ class Context(SessionStartTestCase):
         self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "trees")
 
     def test_a_slow_context_task_is_cut_off_and_the_rest_kept(self):
-        marker = self.work / "grandchild-ran"
+        started_marker = self.work / "grandchild-started"
+        survived_marker = self.work / "grandchild-survived"
+        grandchild = (
+            "import sys, time\n"
+            "open(sys.argv[1], 'w').close()\n"
+            "time.sleep(4)\n"
+            "open(sys.argv[2], 'w').close()\n"
+        )
+        (self.work / "grandchild.py").write_text(grandchild, encoding="utf-8")
         slow = (
-            "import subprocess, sys\n"
-            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4); open(%r, \"w\").close()'])\n"
-            "import time\ntime.sleep(60)\nprint('late')\n" % str(marker)
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, %r, %r, %r])\n"
+            "time.sleep(60)\nprint('late')\n"
+            % (str(self.work / "grandchild.py"), str(started_marker), str(survived_marker))
         )
         program = self.copied_with(context_agents=slow, context_worktrees="print('trees')\n")
         started = time.time()
-        out = json.loads(self.start(self.payload(CLAUDE), program, AGENT_SETUP_CONTEXT_TIMEOUT="1"))
+        out = json.loads(self.start(self.payload(CLAUDE), program, AGENT_SETUP_CONTEXT_TIMEOUT="2"))
         self.assertLess(time.time() - started, 10)
         self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "trees")
+        self.assertTrue(started_marker.exists(), "the task's child process never started")
         time.sleep(5)
-        self.assertFalse(marker.exists(), "the task's own child process was not stopped")
+        self.assertFalse(survived_marker.exists(), "the task's own child process was not stopped")
+
+    def test_the_context_deadline_holds_while_silent_tasks_run_long(self):
+        program = self.copied_with(
+            skills_link="import time\ntime.sleep(4)\n",
+            context_agents="import time\ntime.sleep(2)\nprint('late')\n",
+            context_worktrees="print('trees')\n",
+        )
+        out = json.loads(self.start(self.payload(CLAUDE), program, AGENT_SETUP_CONTEXT_TIMEOUT="1"))
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "trees")
+
+    def held_open(self, program):
+        """Run `program` with standard input left open, as a careless
+        caller might; return its exit status and the seconds it took."""
+        started = time.time()
+        process = subprocess.Popen(
+            [sys.executable, str(program)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, cwd=str(self.home),
+            env=self.env(AGENT_SETUP_SESSION_START_TIMEOUT="6"),
+        )
+        try:
+            process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            self.fail("session start waited for its input to close")
+        finally:
+            process.stdin.close()
+            process.stdout.close()
+            process.stderr.close()
+        return process.returncode, time.time() - started
+
+    def test_input_left_open_does_not_stall_it(self):
+        marker = self.work / "linked"
+        program = self.copied_with(skills_link="open(%r, 'w').close()\n" % str(marker),
+                                   context_agents=self.ECHO)
+        for on in (False, True):
+            self.opt_in(on)
+            status, took = self.held_open(program)
+            self.assertEqual(status, 0)
+            self.assertLess(took, 15)
+            self.assertTrue(marker.exists())
+            marker.unlink()
+
+    def test_input_is_read_as_utf8_whatever_the_console_uses(self):
+        folder = self.work / "pro jekt \u00fc"
+        folder.mkdir()
+        payload = json.dumps(dict(CLAUDE, cwd=str(folder)), ensure_ascii=False).encode("utf-8")
+        program = self.copied_with(context_agents=self.ECHO)
+        result = subprocess.run(
+            [sys.executable, str(program)], input=payload, capture_output=True, cwd=str(self.home),
+            timeout=60, env=self.env(PYTHONIOENCODING="cp1252"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.decode("utf-8"))
+        self.assertIn("cwd=%s " % folder, out["hookSpecificOutput"]["additionalContext"])
 
     def test_context_is_capped(self):
         program = self.copied_with(context_agents="print('x' * 100000)\n")

@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 
+from support import make_stub
 from test_installer import InstallerTestCase
 
 CLI = r'''
@@ -106,6 +107,19 @@ class WithHerdr(InstallerTestCase):
         self.assertIn("session_start.py", (codex / "hooks.json").read_text())
         self.assertEqual(next(codex.glob("herdr-agent-state.sh.bak.*")).read_text(), "old")
 
+
+class AgyWithHerdr(InstallerTestCase):
+    """Herdr's group and this setup's share agy's hooks file, installed in
+    either order. Runs on every platform."""
+
+    def setUp(self):
+        super().setUp()
+        make_stub(self.work, "herdr", CLI)
+        (self.home / ".gemini/config").mkdir(parents=True)
+
+    def env(self, **extra):
+        return super().env(PATH=str(self.work) + os.pathsep + os.environ["PATH"], **extra)
+
     def agy_groups(self):
         hooks = self.home / ".gemini/config/hooks.json"
         return json.loads(hooks.read_text(encoding="utf-8"))
@@ -119,19 +133,16 @@ class WithHerdr(InstallerTestCase):
         self.assertEqual(before, self.snapshot())
 
     def test_agy_herdr_and_session_context_together(self):
-        (self.home / ".gemini/config").mkdir(parents=True)
         self.run_install("--herdr", "--session-context", "--apply")
         self.assertBothAgyGroups()
 
     def test_agy_herdr_first_then_session_context(self):
-        (self.home / ".gemini/config").mkdir(parents=True)
         self.run_install("--herdr", "--apply")
         self.assertEqual(list(self.agy_groups()), ["herdr"])
         self.run_install("--session-context", "--apply")
         self.assertBothAgyGroups()
 
     def test_agy_session_context_first_then_herdr(self):
-        (self.home / ".gemini/config").mkdir(parents=True)
         self.run_install("--session-context", "--apply")
         self.assertEqual(list(self.agy_groups()), ["agent-setup"])
         self.run_install("--herdr", "--apply")

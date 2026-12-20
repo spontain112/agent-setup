@@ -13,7 +13,6 @@ titles are left out. Standard library only.
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 import unicodedata
@@ -41,11 +40,31 @@ def show_folder(path):
     return clean(path, 120)
 
 
+def find(name):
+    """The program `name` from an absolute folder on PATH, or None. Unlike
+    shutil.which it never looks in the current folder (Windows does) or in
+    a relative PATH entry, where a repo could plant a program of that name."""
+    if os.path.isabs(name):
+        return name if os.path.isfile(name) else None
+    endings = [""]
+    if os.name == "nt":
+        endings = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip('"')
+        if not folder or not os.path.isabs(folder):
+            continue
+        for ending in endings:
+            candidate = os.path.join(folder, name + ending)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
 def herdr():
     named = os.environ.get("HERDR_BIN_PATH")
-    if named and os.path.isfile(named):
+    if named and os.path.isabs(named) and os.path.isfile(named):
         return named
-    return shutil.which("herdr")
+    return find("herdr")
 
 
 def agents():
@@ -95,7 +114,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     if os.environ.get("HERDR_ENV") != "1":
         return
-    data = json.load(sys.stdin)
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if not isinstance(data, dict):
         return
     session_id = data.get("session_id")

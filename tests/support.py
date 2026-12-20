@@ -124,6 +124,7 @@ class TempHomeTestCase(unittest.TestCase):
             input=stdin,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=str(cwd or self.home),
             env=self.env(),
             timeout=60,

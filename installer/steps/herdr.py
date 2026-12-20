@@ -28,8 +28,9 @@ def _call(*args, home=None):
         env.pop(key, None)
     if home is not None:
         env.update(HOME=str(home), USERPROFILE=str(home))
+    # The program found on PATH, also a herdr.cmd on Windows.
     return subprocess.run(
-        ["herdr", *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        [shutil.which("herdr") or "herdr", *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         encoding="utf-8", check=True, timeout=30,
     ).stdout
 

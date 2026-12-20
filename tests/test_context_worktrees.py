@@ -4,6 +4,7 @@ Real git repositories in a temporary folder (with a space and a non-ASCII
 letter in the path); GitHub is replaced by a stub `gh` that prints a fixed
 pull request list."""
 import json
+import os
 import shutil
 
 from support import REPO, TempHomeTestCase, git, make_forward, make_stub
@@ -53,7 +54,8 @@ class ContextWorktrees(TempHomeTestCase):
 
     def env(self, **extra):
         env = super().env(**extra)
-        env["PATH"] = str(self.stubs)
+        env["PATH"] = str(self.stubs) + getattr(self, "extra_path", "")
+        env.update(getattr(self, "extra_env", {}))
         if self.herdr_cwd is not None:
             listing = {"result": {"agents": [{"agent": "codex", "agent_session": {"value": "other"},
                                               "pane_id": "w1:p9", "cwd": str(self.herdr_cwd)}]}}
@@ -61,11 +63,11 @@ class ContextWorktrees(TempHomeTestCase):
             env["HERDR_ENV"] = "1"
         return env
 
-    def context(self, cwd=None, args=(), payload=None):
+    def context(self, cwd=None, args=(), payload=None, run_in=None):
         (self.stubs / "prs.json").write_text(json.dumps(self.prs), encoding="utf-8")
         if payload is None and not args:
             payload = {"session_id": "me", "cwd": str(cwd or self.repo)}
-        result = self.run_python(CONTEXT_WORKTREES, *args, payload=payload)
+        result = self.run_python(CONTEXT_WORKTREES, *args, payload=payload, cwd=run_in)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         return result.stdout
@@ -202,3 +204,32 @@ class ContextWorktrees(TempHomeTestCase):
         text = self.context(args=("--all", str(self.repo.parent)))
         self.assertIn("repo", text)
         self.line(text, "onmain")
+
+    # ---- review fixes --------------------------------------------------
+
+    def test_the_warning_comes_before_the_candidates(self):
+        self.worktree("onmain", "--detach")
+        text = self.context()
+        self.assertLess(text.index("Candidates only"), text.index("tree-onmain"))
+
+    def test_a_sweep_leaves_out_the_worktree_it_is_run_from(self):
+        onmain = self.worktree("onmain", "--detach")
+        self.worktree("also", "--detach")
+        text = self.context(args=("--all", str(self.repo.parent)), run_in=onmain)
+        self.assertNotIn("tree-onmain", text)
+        self.line(text, "also")
+
+    def test_an_inherited_git_dir_does_not_pick_the_repo(self):
+        self.worktree("onmain", "--detach")
+        self.extra_env = {"GIT_DIR": str(self.repo / ".git"), "GIT_WORK_TREE": str(self.repo)}
+        self.assertEqual(self.context(cwd=self.work), "")
+
+    def test_a_program_in_the_current_folder_is_never_run(self):
+        self.worktree("done")
+        planted = self.repo / "planted-ran"
+        make_stub(self.repo, "gh", "open(%r, 'w').close()\n" % str(planted))
+        for leftover in self.stubs.glob("gh*"):
+            leftover.unlink()
+        self.extra_path = os.pathsep + "."
+        self.context(run_in=self.repo)
+        self.assertFalse(planted.exists())

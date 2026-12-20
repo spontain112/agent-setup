@@ -2,6 +2,7 @@
 
 Herdr is replaced by a stub that prints a fixed agent list."""
 import json
+import os
 import shutil
 
 from support import REPO, TempHomeTestCase, make_stub
@@ -37,7 +38,7 @@ class ContextAgents(TempHomeTestCase):
 
     def env(self, **extra):
         env = super().env(**extra)
-        env["PATH"] = str(self.stubs)
+        env["PATH"] = str(self.stubs) + getattr(self, "extra_path", "")
         if self.inside:
             env.update(HERDR_ENV="1", HERDR_PANE_ID="w1:pane-of-me")
         return env
@@ -53,7 +54,7 @@ class ContextAgents(TempHomeTestCase):
         self.herdr([agent("me"), agent("a1", name="advisor", kind="codex", status="working",
                                        cwd=str(self.home / "Projects" / "x"))])
         text = self.context()
-        self.assertIn("- advisor (codex, working) in ~/Projects/x", text)
+        self.assertIn("- advisor (codex, working) in " + os.path.join("~", "Projects", "x"), text)
         self.assertNotIn("w1:pme", text)
         self.assertIn("herdr", text)
 
@@ -117,3 +118,14 @@ class ContextAgents(TempHomeTestCase):
         self.herdr([agent("a1", name="peer")])
         result = self.run_python(CONTEXT_AGENTS, payload="{ not json")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_a_herdr_in_the_current_folder_is_never_run(self):
+        # Windows looks in the current folder first, and a relative PATH
+        # entry does so anywhere: a repo must not get to run its own program.
+        make_stub(self.work, "herdr", "open(%r, 'w').close()\n" % str(self.work / "planted-ran"))
+        shutil.rmtree(str(self.stubs))
+        self.stubs.mkdir()
+        self.extra_path = os.pathsep + "."
+        result = self.run_python(CONTEXT_AGENTS, payload={"session_id": "me", "cwd": str(self.work)}, cwd=self.work)
+        self.assertEqual(result.stdout, "")
+        self.assertFalse((self.work / "planted-ran").exists())

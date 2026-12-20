@@ -99,13 +99,37 @@ class Worktree(TempHomeTestCase):
         self.assertEqual(calls[calls.index("--branch") + 1], "fix")
         self.assertEqual(Path(calls[calls.index("--path") + 1]), expected)
         self.assertEqual(Path(calls[calls.index("--cwd") + 1]), self.repo)
-        self.assertEqual(calls[calls.index("--base") + 1], "main")
+        self.assertEqual(calls[calls.index("--base") + 1], git("rev-parse", "main", cwd=self.repo).strip())
         self.assertIn("--no-focus", calls)
 
     def test_outside_a_repo_it_says_so(self):
         result = self.worktree("path", "fix", cwd=self.work, ok=False)
         self.assertIn("git repo", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_a_new_branch_starts_where_the_caller_is(self):
+        other = self.work / "elsewhere"
+        git("worktree", "add", "-q", "-b", "other", other, cwd=self.repo)
+        git("commit", "-q", "--allow-empty", "-m", "two", cwd=other)
+        git("commit", "-q", "--allow-empty", "-m", "three", cwd=other)
+        path = self.worktree("create", "fix", cwd=other)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=path), git("rev-parse", "HEAD", cwd=other))
+        path = self.worktree("create", "fix2", "--base", "HEAD~1", cwd=other)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=path), git("rev-parse", "HEAD~1", cwd=other))
+
+    def test_in_herdr_the_base_is_the_callers_commit(self):
+        other = self.work / "elsewhere"
+        git("worktree", "add", "-q", "-b", "other", other, cwd=self.repo)
+        git("commit", "-q", "--allow-empty", "-m", "two", cwd=other)
+        self.inside_herdr = True
+        self.worktree("create", "fix", cwd=other)
+        calls = json.loads((self.stubs / "herdr-calls.json").read_text(encoding="utf-8"))
+        self.assertEqual(calls[calls.index("--base") + 1], git("rev-parse", "HEAD", cwd=other).strip())
+
+    def test_names_windows_reserves_are_changed(self):
+        for branch in ("aux", "CON", "nul.txt", "com1"):
+            name = self.worktree("path", branch).name
+            self.assertNotEqual(name.split(".")[0].upper(), branch.split(".")[0].upper())
 
 
 class Pointer(TempHomeTestCase):
