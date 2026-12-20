@@ -119,7 +119,9 @@ def create(here, branch, path, base):
             raise Failed("branch %s exists already; --base is only for a new branch" % branch)
         start = None
     else:
-        start = run(["git", "rev-parse", "--verify", "--quiet", (base or "HEAD") + "^{commit}"], here).stdout.strip()
+        # rev-list gives the commit, also for a tag; no "^" in the argument,
+        # which cmd.exe would eat where git is a .cmd file.
+        start = run(["git", "rev-list", "-n", "1", base or "HEAD", "--"], here).stdout.strip()
     if inside_herdr():
         program = os.environ.get("HERDR_BIN_PATH")
         named = program and os.path.isabs(program) and os.path.isfile(program)
