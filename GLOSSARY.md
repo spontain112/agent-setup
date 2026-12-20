@@ -23,3 +23,7 @@ _Avoid_: plugin (when any agent is meant), integration
 **Target**:
 An operating environment the agent setup must work in: Linux, macOS, WSL, or native Windows. One laptop can hold two targets (native Windows and WSL).
 _Avoid_: machine, device, OS
+
+**Session context**:
+What a session is told when it starts, besides its own instructions: the other agents running and the worktrees of its repo that look done with. Printed by context tasks of the session-start program, when the owner opted in.
+_Avoid_: startup context, banner

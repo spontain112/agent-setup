@@ -25,12 +25,15 @@ CLONE_NAME = "agent-setup"
 
 
 class Context:
-    def __init__(self, repo, home, python, apply, herdr=False):
+    def __init__(self, repo, home, python, apply, herdr=False, session_context=None):
         self.repo = Path(repo)  # the clone
         self.home = Path(home)
         self.python = str(python)  # the interpreter the hooks will run with
         self.apply = apply
         self.herdr = herdr
+        # True or False when this run was asked to turn session context on
+        # or off; None to keep the owner's earlier choice.
+        self.session_context_flag = session_context
         self._changes = []
         self._inactive = []
         self._backed_up = {}
@@ -78,6 +81,24 @@ class Context:
             return folder
         self.inactive(agent, "not installed (no %s folder)" % self.show(folder))
         return None
+
+    # ---- the owner's settings -------------------------------------------
+
+    @property
+    def settings_file(self):
+        """The setup's own settings, read by the programs at run time."""
+        return self.home / ".config" / "agent-setup" / "settings.json"
+
+    @property
+    def session_context(self):
+        """Whether sessions start with context: this run's flag, else the
+        choice recorded in the settings file (off when none)."""
+        if self.session_context_flag is not None:
+            return self.session_context_flag
+        try:
+            return json.loads(self.settings_file.read_text(encoding="utf-8")).get("session_context") is True
+        except (OSError, ValueError, AttributeError):
+            return False
 
     # ---- hook commands -------------------------------------------------
 
@@ -175,6 +196,7 @@ class Context:
         self.change("%s: %s%s" % (path, what, " (%s)" % note if note else ""))
         if self.apply:
             self.backup(path)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         return True
 

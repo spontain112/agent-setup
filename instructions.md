@@ -17,3 +17,7 @@ Judgement drops and each turn costs more as a session grows. Do the thinking wor
 ## Checks for facts, examples for taste
 
 A rule that can be right or wrong belongs in code: a test, a check, a hook or a component. Don't write it as prose. For a matter of taste, point to an example the person has chosen, rather than a rule that describes it. Where no chosen example exists, ask for one or offer two to choose from, instead of falling back on the usual choice.
+
+## Worktrees
+
+Make a git worktree with `python3 ~/Projects/agent-setup/hooks/worktree.py create <branch>` (use the agent-setup clone's own path if it lives elsewhere), so every worktree lands in one folder. Once its branch is merged, remove a worktree you made yourself with `git worktree remove`; anyone else's only when the user agrees.

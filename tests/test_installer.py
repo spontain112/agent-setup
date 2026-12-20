@@ -273,11 +273,11 @@ class SessionStartEntry(InstallerTestCase):
     def ours(self):
         return [c for c in self.session_commands() if "session_start.py" in c]
 
-    def test_apply_adds_the_entry_for_new_and_resumed_sessions(self):
+    def test_apply_adds_the_entry_for_new_resumed_and_cleared_sessions(self):
         self.claude.mkdir()
         self.run_install("--apply")
         (group,) = self.read_settings()["hooks"]["SessionStart"]
-        self.assertEqual(group["matcher"], "startup|resume")
+        self.assertEqual(group["matcher"], "startup|resume|clear")
         (hook,) = group["hooks"]
         self.assertEqual(hook["type"], "command")
         self.assertIn("session_start.py", hook["command"])

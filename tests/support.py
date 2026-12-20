@@ -31,6 +31,55 @@ def link_dir(link, target):
         _winapi.CreateJunction(str(target), str(link))
 
 
+def make_stub(folder, name, source):
+    """Put a command called `name` into `folder` that runs the Python
+    `source` with this interpreter: a file with a shebang on Unix, a .cmd
+    file on Windows (found by shutil.which through PATHEXT)."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / (name + "_stub.py")
+    script.write_text(source, encoding="utf-8")
+    if os.name == "nt":
+        launcher = folder / (name + ".cmd")
+        launcher.write_text('@"%s" "%s" %%*\r\n' % (sys.executable, script), encoding="utf-8")
+    else:
+        launcher = folder / name
+        launcher.write_text("#!/bin/sh\nexec '%s' '%s' \"$@\"\n" % (sys.executable, script), encoding="utf-8")
+        launcher.chmod(0o755)
+    return launcher
+
+
+def make_forward(folder, name):
+    """Put a command called `name` into `folder` that runs the real
+    program of that name, so a test can give a program a PATH of stubs
+    only and still let it use, say, git."""
+    target = shutil.which(name)
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        launcher = folder / (name + ".cmd")
+        launcher.write_text('@"%s" %%*\r\n' % target, encoding="utf-8")
+    else:
+        launcher = folder / name
+        launcher.write_text("#!/bin/sh\nexec '%s' \"$@\"\n" % target, encoding="utf-8")
+        launcher.chmod(0o755)
+    return launcher
+
+
+def git(*args, cwd=None):
+    """Run git with a fixed identity and no user or system configuration."""
+    env = dict(os.environ)
+    env.update(
+        GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com",
+        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+    )
+    return subprocess.run(
+        ["git", *[str(a) for a in args]], cwd=str(cwd) if cwd else None, env=env,
+        check=True, capture_output=True, text=True,
+    ).stdout
+
+
 class TempHomeTestCase(unittest.TestCase):
     """Gives each test `self.home` (stands in for the home folder) and
     `self.work` (a folder outside the home folder)."""
@@ -49,6 +98,11 @@ class TempHomeTestCase(unittest.TestCase):
         env["USERPROFILE"] = str(self.home)
         env.pop("HOMEDRIVE", None)
         env.pop("HOMEPATH", None)
+        # Tests behave the same inside and outside Herdr, and never prompt.
+        for key in [k for k in env if k.startswith("HERDR_")]:
+            del env[key]
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["GH_PROMPT_DISABLED"] = "1"
         # Session start would otherwise update the clone under test.
         env["AGENT_SETUP_NO_UPDATE"] = "1"
         env.update(extra)
@@ -70,6 +124,7 @@ class TempHomeTestCase(unittest.TestCase):
             input=stdin,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=str(cwd or self.home),
             env=self.env(),
             timeout=60,
