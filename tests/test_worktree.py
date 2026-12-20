@@ -1,0 +1,115 @@
+"""The worktree command: where a new git worktree goes, and creating it
+there, with Herdr or with git."""
+import json
+import os
+from pathlib import Path
+
+from support import REPO, TempHomeTestCase, git, make_forward, make_stub
+
+WORKTREE = REPO / "hooks" / "worktree.py"
+
+HERDR = """import json, sys
+from pathlib import Path
+Path(__file__).with_name("herdr-calls.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
+"""
+
+
+class Worktree(TempHomeTestCase):
+    def setUp(self):
+        super().setUp()
+        self.stubs = self.work / "stubs"
+        make_forward(self.stubs, "git")
+        self.repo = self.work / "my repo ü"
+        git("init", "-q", "-b", "main", self.repo)
+        git("commit", "-q", "--allow-empty", "-m", "one", cwd=self.repo)
+        self.default_root = self.home / ".herdr" / "worktrees"
+        self.inside_herdr = False
+
+    def env(self, **extra):
+        env = super().env(**extra)
+        env["PATH"] = str(self.stubs)
+        env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        if self.inside_herdr:
+            make_stub(self.stubs, "herdr", HERDR)
+            env["HERDR_ENV"] = "1"
+        return env
+
+    def configure(self, **settings):
+        path = self.home / ".config" / "agent-setup" / "settings.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings), encoding="utf-8")
+
+    def worktree(self, *args, cwd=None, ok=True):
+        result = self.run_python(WORKTREE, *args, cwd=cwd or self.repo)
+        if ok:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return Path(result.stdout.strip())
+        self.assertNotEqual(result.returncode, 0)
+        return result
+
+    def test_the_default_place_is_herdrs_folder(self):
+        self.assertEqual(self.worktree("path", "fix"), self.default_root / "my-repo-ü" / "fix")
+
+    def test_a_branch_with_slashes_makes_one_folder(self):
+        self.assertEqual(self.worktree("path", "feat/new thing"), self.default_root / "my-repo-ü" / "feat-new-thing")
+
+    def test_outside_herdr_the_root_can_be_configured(self):
+        root = self.work / "trees"
+        self.configure(worktree_root=str(root))
+        self.assertEqual(self.worktree("path", "fix"), root / "my-repo-ü" / "fix")
+
+    def test_inside_herdr_it_is_always_herdrs_folder(self):
+        self.configure(worktree_root=str(self.work / "trees"))
+        self.inside_herdr = True
+        self.assertEqual(self.worktree("path", "fix"), self.default_root / "my-repo-ü" / "fix")
+
+    def test_a_taken_name_gets_a_number(self):
+        (self.default_root / "my-repo-ü" / "fix").mkdir(parents=True)
+        self.assertEqual(self.worktree("path", "fix"), self.default_root / "my-repo-ü" / "fix-2")
+
+    def test_the_repo_is_named_after_its_main_checkout(self):
+        other = self.work / "elsewhere"
+        git("worktree", "add", "-q", "-b", "other", other, cwd=self.repo)
+        (other / "sub").mkdir()
+        self.assertEqual(self.worktree("path", "fix", cwd=other / "sub").parent.name, "my-repo-ü")
+
+    def test_create_with_git_makes_the_branch_there(self):
+        path = self.worktree("create", "feat/x")
+        self.assertEqual(path, self.default_root / "my-repo-ü" / "feat-x")
+        self.assertEqual(git("branch", "--show-current", cwd=path).strip(), "feat/x")
+
+    def test_create_checks_out_an_existing_branch(self):
+        git("branch", "old", cwd=self.repo)
+        path = self.worktree("create", "old")
+        self.assertEqual(git("branch", "--show-current", cwd=path).strip(), "old")
+
+    def test_create_from_a_base(self):
+        git("commit", "-q", "--allow-empty", "-m", "two", cwd=self.repo)
+        path = self.worktree("create", "fix", "--base", "HEAD~1")
+        self.assertEqual(git("rev-parse", "HEAD", cwd=path), git("rev-parse", "HEAD~1", cwd=self.repo))
+
+    def test_create_in_herdr_asks_herdr(self):
+        self.inside_herdr = True
+        path = self.worktree("create", "fix", "--base", "main")
+        calls = json.loads((self.stubs / "herdr-calls.json").read_text(encoding="utf-8"))
+        expected = self.default_root / "my-repo-ü" / "fix"
+        self.assertEqual(path, expected)
+        self.assertEqual(calls[:2], ["worktree", "create"])
+        self.assertEqual(calls[calls.index("--branch") + 1], "fix")
+        self.assertEqual(Path(calls[calls.index("--path") + 1]), expected)
+        self.assertEqual(Path(calls[calls.index("--cwd") + 1]), self.repo)
+        self.assertEqual(calls[calls.index("--base") + 1], "main")
+        self.assertIn("--no-focus", calls)
+
+    def test_outside_a_repo_it_says_so(self):
+        result = self.worktree("path", "fix", cwd=self.work, ok=False)
+        self.assertIn("git repo", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+
+class Pointer(TempHomeTestCase):
+    def test_the_global_instructions_point_at_the_command(self):
+        text = (REPO / "instructions.md").read_text(encoding="utf-8")
+        self.assertIn("hooks/worktree.py create <branch>", text)
+        self.assertTrue(WORKTREE.is_file())

@@ -51,7 +51,7 @@ session data stay outside this repo.
 ## Layout
 
 ```
-hooks/        the hooks, the session-start program, the skill linker and the updater: standalone Python programs, one file each
+hooks/        the hooks, the session-start program and its tasks, and the worktree command: standalone Python programs, one file each
 statusline/   the Claude Code status line, a standalone Python program
 instructions.md   the global instructions every agent reads
 adapters/     files an agent loads to reach the hooks (added with the agents that need them)
@@ -79,14 +79,25 @@ A hook is one Python file using only the standard library. It reads one JSON obj
 
 ## Session start
 
-Each agent has one session-start entry, and it runs `hooks/session_start.py`. That file is the session-start program, not a hook in the glossary's sense: it checks no file edit, and it lives in `hooks/` only because it is wired the same way. It decides what happens when a session starts: it runs the tasks in its `TASKS` list, each a Python program in the same folder. To add a task, add it to that list; no agent's configuration changes. It prints nothing, gives all tasks together 20 seconds, skips a task that is missing, fails or takes too long, and always exits 0.
+Each agent has one session-start entry, and it runs `hooks/session_start.py`. That file is the session-start program, not a hook in the glossary's sense: it checks no file edit, and it lives in `hooks/` only because it is wired the same way. It decides what happens when a session starts: it runs the tasks in its `TASKS` list, each a Python program in the same folder, and, when the owner opted in, the context tasks in `CONTEXT_TASKS` (see Session context below). To add a task, add it to a list; no agent's configuration changes. It discards what silent tasks print, gives all tasks together 20 seconds, skips a task that is missing, fails or takes too long, and always exits 0.
 
 | Task | Does |
 | --- | --- |
 | `hooks/skills_link.py` | links every skill in `~/.agents/skills` into `~/.claude/skills` |
 | `hooks/self_update.py` | at most once a day, fast-forwards the clone in the background |
+| `hooks/context_agents.py` | context task: the other agents Herdr runs |
+| `hooks/context_worktrees.py` | context task: worktrees of this session's repo that look done with |
 
 An adapter for another agent wires its session-start event to `ctx.hook_command("session_start.py")`, the same way it wires a hook. (`hook_command` and `set_hook` are named after the folder and the agents' configuration key; they serve the session-start program too.)
+
+**Session context.** With `python3 install.py --session-context --apply`, each Claude Code, Codex and Antigravity CLI session starts knowing which other agents run in Herdr and which worktrees of its repo look done with. It is off by default; `--no-session-context` turns it off again. The choice is kept as `session_context` in `~/.config/agent-setup/settings.json`, so the daily updater's runs keep it. The decision and its limits are in [ADR 0002](docs/adr/0002-session-start-may-print-context.md).
+
+The session-start program reads the agent's input (`session_id` from Claude Code and Codex, `conversationId` from agy, the project folder from `cwd`) and hands each context task `{"session_id": ..., "cwd": ...}`. The context tasks run beside the silent tasks with 6 seconds of their own (`AGENT_SETUP_CONTEXT_TIMEOUT`), never prompt, and are killed with their child processes when time is up; what the others printed is kept. Their text is joined, capped and printed once as `hookSpecificOutput.additionalContext` (Claude Code, Codex) or `injectSteps[].systemMessage` (agy). With nothing to say it prints nothing. pi starts the program without input and discards its output, so pi gets no context. Names, folders and branches are cleaned and capped before they reach a model; terminal titles are left out.
+
+- `context_agents.py` runs only inside Herdr (`HERDR_ENV=1`). It lists `herdr agent list` minus this session, found by session id or by its pane (`HERDR_PANE_ID`).
+- `context_worktrees.py` reports linked worktrees of the session's repo as candidates, and removes nothing: a folder that is gone; a branch whose newest pull request (from `gh`) is merged, or closed without merging, with no commit after that pull request's head; a detached checkout already in the main branch. It leaves out locked worktrees and those this session or another Herdr agent works in, and counts uncommitted files (`node_modules` aside), saying so when git cannot tell. Without `gh` it reports what needs no GitHub. A sweep of other repos is a command to run on request: `python3 hooks/context_worktrees.py --all <repo or folder of repos>...`.
+
+**Worktree command.** `hooks/worktree.py path <branch>` prints where a new worktree goes, and `hooks/worktree.py create <branch> [--base <ref>]` creates it there, through `herdr worktree create` inside Herdr and `git worktree add` otherwise. Every worktree lands in `<root>/<repo>/<branch>` (the repo named after its main checkout, unsafe characters turned into `-`, a taken name numbered). The root is Herdr's `~/.herdr/worktrees` inside Herdr and by default; outside Herdr, `worktree_root` in `~/.config/agent-setup/settings.json` names another. The global instructions point agents at it.
 
 **Skill linker.** Codex and pi read the shared skills folder themselves; Claude Code only reads `.claude/skills`, so each shared skill is linked into it. The linker links what is missing, leaves anything already there alone, and removes its own links whose skill is gone. It does nothing when Claude Code is not installed, prints only what it changed, and always exits 0. Links are symbolic links, and directory junctions on native Windows, which need no administrator rights.
 
@@ -144,7 +155,7 @@ agent-setup │ main* │ Opus │ 42% 84k/200k
 ## How the installer is put together
 
 ```
-install.py                     parses --apply and --herdr, runs every step, prints the report
+install.py                     parses --apply, --herdr and --session-context, runs every step, prints the report
 installer/context.py           Context: what every step works with
 installer/<agent>.py           one module per agent: how to merge an entry into that agent's configuration
 installer/hook_entries.py      the merge of one hook entry, shared by the agents whose configuration has the same shape
@@ -158,6 +169,7 @@ installer/steps/<name>.py      one module per step
 **The context** (`ctx`) gives a step:
 
 - `ctx.repo`, `ctx.home`, `ctx.python`, `ctx.apply`: the clone, the home folder, the recorded interpreter, and whether changes are applied.
+- `ctx.session_context`, `ctx.session_context_flag`, `ctx.settings_file`: whether session context is on (this run's flag, else the recorded choice), the flag itself (`None` when not given), and the setup's settings file.
 - `ctx.agent_folder(agent, *parts)`: the agent's configuration folder, or `None` when the agent is not installed (already reported as inactive).
 - `ctx.show(path)`: a path for the report, with the home folder shown as `~`.
 - `ctx.program_command(*parts)`: the command line that runs a program in the clone with the recorded interpreter. The command exits 0 and prints nothing when the program's file does not exist (see below).
@@ -195,7 +207,7 @@ Steps so far:
 | Step | Does |
 | --- | --- |
 | `claude_code_skills_guard` | Claude Code runs the skills guard before `Write`, `Edit` and `NotebookEdit`; replaces an entry for the earlier `skills-guard` script |
-| `claude_code_session_start` | Claude Code runs `hooks/session_start.py` when a session starts or is resumed; other `SessionStart` entries are left alone |
+| `claude_code_session_start` | Claude Code runs `hooks/session_start.py` when a session starts, is resumed or is cleared; other `SessionStart` entries are left alone |
 | `claude_code_okf_validate` | Claude Code runs OKF validate after `Write` and `Edit`; replaces an entry for the earlier `okf-validate` script; reports as inactive when no validator or no PyYAML is found (it asks the hook with `--status`) |
 | `codex_skills_guard` | Codex runs the skills guard before every tool call (the guard picks out the `apply_patch` writes); replaces an entry for the earlier `skills-guard` script |
 | `codex_session_start` | Codex runs `hooks/session_start.py` when a session starts or is resumed; other `SessionStart` entries are left alone |
@@ -204,6 +216,8 @@ Steps so far:
 | `pi_okf_validate` | pi runs OKF validate after `write` and `edit`; replaces an earlier `okf-validate.ts` extension; reports like `claude_code_okf_validate` |
 | `pi_session_start` | pi runs `hooks/session_start.py` when a session starts or is resumed |
 | `herdr` | With `--herdr`, install the shared skill and integrations for detected agents |
+| `session_context` | With `--session-context` or `--no-session-context`, records the choice as `session_context` in `~/.config/agent-setup/settings.json`; other settings there are kept |
+| `agy_session_start` | With session context on, the Antigravity CLI runs `hooks/session_start.py` when a session starts: an `agent-setup` group in `~/.gemini/config/hooks.json`, which the Antigravity app, IDE and Herdr share; other groups are left alone. Turning session context off removes the group |
 | `global_instructions` | links `instructions.md` to each installed agent's global instructions file (see above) |
 | `gemini_context_file` | Gemini CLI reads `AGENTS.md` as well as `GEMINI.md`: both names are added to `context.fileName` in `~/.gemini/settings.json`, other names and settings are kept (see above) |
 | `claude_code_status_line` | Claude Code shows the status line from the clone; this setup's own earlier entry is updated and keeps its other options; a different status line that was there before is replaced and stays in the settings backup |

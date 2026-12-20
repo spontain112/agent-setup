@@ -1,4 +1,5 @@
 """Herdr is optional. Exercise its CLI contract without requiring an installation."""
+import json
 import os
 import unittest
 
@@ -14,8 +15,19 @@ home = Path.home()
 if sys.argv[1:] == ["--skill"]:
     print("---\nname: herdr\n---\nShared skill")
 elif sys.argv[1:] == ["integration", "status"]:
-    for agent in ("claude", "codex"):
+    for agent in ("claude", "codex", "antigravity-cli"):
         print(agent + ": current (v1)")
+elif sys.argv[1:] == ["integration", "install", "antigravity-cli"]:
+    # Like Herdr: its own group in agy's hooks file, other groups kept.
+    folder = home / ".gemini/config"
+    hook = folder / "hooks/herdr-agent-state.sh"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("native hook")
+    settings = folder / "hooks.json"
+    data = json.loads(settings.read_text()) if settings.exists() else {}
+    entry = {"command": shlex.join(["bash", str(hook), "session"]), "timeout": 10, "type": "command"}
+    data["herdr"] = {"PreInvocation": [entry]}
+    settings.write_text(json.dumps(data))
 elif sys.argv[1:3] == ["integration", "install"]:
     agent = sys.argv[3]
     assert agent in ("claude", "codex"), agent
@@ -93,3 +105,34 @@ class WithHerdr(InstallerTestCase):
         self.assertIn("herdr-agent-state.sh", (codex / "hooks.json").read_text())
         self.assertIn("session_start.py", (codex / "hooks.json").read_text())
         self.assertEqual(next(codex.glob("herdr-agent-state.sh.bak.*")).read_text(), "old")
+
+    def agy_groups(self):
+        hooks = self.home / ".gemini/config/hooks.json"
+        return json.loads(hooks.read_text(encoding="utf-8"))
+
+    def assertBothAgyGroups(self):
+        groups = self.agy_groups()
+        self.assertEqual(sorted(groups), ["agent-setup", "herdr"])
+        self.assertIn("session_start.py", groups["agent-setup"]["SessionStart"][0]["command"])
+        before = self.snapshot()
+        self.assertIn("Nothing to change", self.run_install("--herdr", "--apply").stdout)
+        self.assertEqual(before, self.snapshot())
+
+    def test_agy_herdr_and_session_context_together(self):
+        (self.home / ".gemini/config").mkdir(parents=True)
+        self.run_install("--herdr", "--session-context", "--apply")
+        self.assertBothAgyGroups()
+
+    def test_agy_herdr_first_then_session_context(self):
+        (self.home / ".gemini/config").mkdir(parents=True)
+        self.run_install("--herdr", "--apply")
+        self.assertEqual(list(self.agy_groups()), ["herdr"])
+        self.run_install("--session-context", "--apply")
+        self.assertBothAgyGroups()
+
+    def test_agy_session_context_first_then_herdr(self):
+        (self.home / ".gemini/config").mkdir(parents=True)
+        self.run_install("--session-context", "--apply")
+        self.assertEqual(list(self.agy_groups()), ["agent-setup"])
+        self.run_install("--herdr", "--apply")
+        self.assertBothAgyGroups()

@@ -66,3 +66,129 @@ class SessionStart(SessionStartTestCase):
         )
         self.assertSilentSuccess(result)
         self.assertLess(time.time() - started, 30)
+
+
+# What each agent sends when a session starts (the fields that matter).
+CLAUDE = {"session_id": "s-1", "hook_event_name": "SessionStart", "source": "startup", "cwd": None}
+CODEX = {"session_id": "s-1", "hook_event_name": "SessionStart", "source": "startup", "cwd": None,
+         "model": "gpt", "transcript_path": None}
+AGY = {"conversationId": "s-1", "cwd": None, "workspacePaths": []}
+
+
+class Context(SessionStartTestCase):
+    """Context tasks: with the owner's opt-in, what they print reaches the
+    agent, wrapped in the shape that agent reads."""
+
+    def setUp(self):
+        super().setUp()
+        self.settings = self.home / ".config" / "agent-setup" / "settings.json"
+        self.opt_in(True)
+
+    def opt_in(self, on):
+        self.settings.parent.mkdir(parents=True, exist_ok=True)
+        self.settings.write_text(json.dumps({"session_context": on}), encoding="utf-8")
+
+    def copied_with(self, **tasks):
+        """session_start.py copied next to stand-ins for its tasks; a task
+        left out is missing."""
+        folder = self.work / "copied-hooks"
+        folder.mkdir(exist_ok=True)
+        shutil.copy(str(SESSION_START), str(folder / "session_start.py"))
+        for name, source in tasks.items():
+            (folder / (name + ".py")).write_text(source, encoding="utf-8")
+        return folder / "session_start.py"
+
+    ECHO = (
+        "import json, os, sys\n"
+        "data = json.load(sys.stdin)\n"
+        "print('session=%s cwd=%s prompt=%s' % (data['session_id'], data['cwd'],"
+        " os.environ.get('GIT_TERMINAL_PROMPT')))\n"
+    )
+
+    def payload(self, shape):
+        data = dict(shape, cwd=str(self.work))
+        if "workspacePaths" in data:
+            data["workspacePaths"] = [str(self.work)]
+        return data
+
+    def start(self, payload, program=None, **env):
+        result = subprocess.run(
+            [sys.executable, str(program or self.copied_with(context_agents=self.ECHO))],
+            input=payload if isinstance(payload, str) else json.dumps(payload),
+            capture_output=True, text=True, cwd=str(self.home), timeout=60, env=self.env(**env),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        return result.stdout
+
+    def test_claude_code_and_codex_read_additional_context(self):
+        for shape in (CLAUDE, CODEX):
+            out = json.loads(self.start(self.payload(shape)))
+            self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
+            self.assertEqual(out["hookSpecificOutput"]["additionalContext"],
+                             "session=s-1 cwd=%s prompt=0" % self.work)
+
+    def test_agy_reads_a_system_message(self):
+        out = json.loads(self.start(self.payload(AGY)))
+        self.assertEqual(list(out), ["injectSteps"])
+        self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"],
+                         "session=s-1 cwd=%s prompt=0" % self.work)
+
+    def test_agy_without_cwd_uses_its_first_workspace(self):
+        payload = self.payload(AGY)
+        del payload["cwd"]
+        out = json.loads(self.start(payload))
+        self.assertIn("cwd=%s" % self.work, out["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+    def test_tasks_are_joined_in_order(self):
+        program = self.copied_with(context_agents="print('agents')\n", context_worktrees="print('trees')\n")
+        out = json.loads(self.start(self.payload(CLAUDE), program))
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "agents\n\ntrees")
+
+    def test_no_context_prints_nothing(self):
+        program = self.copied_with(context_agents="", context_worktrees="print('   ')\n")
+        self.assertEqual(self.start(self.payload(CLAUDE), program), "")
+
+    def test_off_without_the_owners_opt_in(self):
+        self.opt_in(False)
+        self.assertEqual(self.start(self.payload(CLAUDE)), "")
+        self.settings.unlink()
+        self.assertEqual(self.start(self.payload(CLAUDE)), "")
+        self.settings.write_text("{ not json", encoding="utf-8")
+        self.assertEqual(self.start(self.payload(CLAUDE)), "")
+
+    def test_input_of_no_known_agent_gets_no_context(self):
+        # pi gives no input at all; it discards the output anyway.
+        for payload in ("", "{ not json", "[]", {"cwd": str(self.work)}):
+            self.assertEqual(self.start(payload), "")
+
+    def test_silent_task_output_is_not_context(self):
+        program = self.copied_with(skills_link="print('linked research')\n", context_agents="print('agents')\n")
+        out = json.loads(self.start(self.payload(CLAUDE), program))
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "agents")
+
+    def test_a_failing_context_task_is_left_out(self):
+        program = self.copied_with(context_agents="import sys\nprint('half')\nsys.exit(1)\n",
+                                   context_worktrees="print('trees')\n")
+        out = json.loads(self.start(self.payload(CLAUDE), program))
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "trees")
+
+    def test_a_slow_context_task_is_cut_off_and_the_rest_kept(self):
+        marker = self.work / "grandchild-ran"
+        slow = (
+            "import subprocess, sys\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4); open(%r, \"w\").close()'])\n"
+            "import time\ntime.sleep(60)\nprint('late')\n" % str(marker)
+        )
+        program = self.copied_with(context_agents=slow, context_worktrees="print('trees')\n")
+        started = time.time()
+        out = json.loads(self.start(self.payload(CLAUDE), program, AGENT_SETUP_CONTEXT_TIMEOUT="1"))
+        self.assertLess(time.time() - started, 10)
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "trees")
+        time.sleep(5)
+        self.assertFalse(marker.exists(), "the task's own child process was not stopped")
+
+    def test_context_is_capped(self):
+        program = self.copied_with(context_agents="print('x' * 100000)\n")
+        out = json.loads(self.start(self.payload(CLAUDE), program))
+        self.assertLess(len(out["hookSpecificOutput"]["additionalContext"]), 10000)
