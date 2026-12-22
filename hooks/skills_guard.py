@@ -29,7 +29,7 @@ import sys
 # slashes. The match is case-insensitive so that it also holds on file
 # systems that ignore case (Windows, macOS).
 PRIVATE_SKILL = re.compile(
-    r"^(?P<root>.*)/(?P<agent>\.claude|\.codex|\.pi/agent|\.gemini/config|\.hermes)"
+    r"^(?P<root>.*)/(?P<agent>\.claude|\.codex|\.pi/agent|\.omp(?:/agent)?|\.gemini/config|\.hermes)"
     r"/skills/(?P<name>[^/]+)/",
     re.IGNORECASE,
 )
@@ -42,8 +42,8 @@ LINKER_COMMAND = "python3 <agent-setup clone>/hooks/skills_link.py project"
 
 def written_paths(tool_input):
     """Paths the tool is about to write: Claude Code gives file_path, pi
-    gives path, a Codex patch command lists "*** Add File: <path>" and
-    "*** Move to: <path>" lines."""
+    and omp give path, a Codex or omp patch command lists
+    "*** Add File: <path>" and "*** Move to: <path>" lines."""
     paths = [tool_input.get("file_path") or tool_input.get("path")]
     command = tool_input.get("command")
     if isinstance(command, str):

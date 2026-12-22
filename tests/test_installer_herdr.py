@@ -16,7 +16,7 @@ home = Path.home()
 if sys.argv[1:] == ["--skill"]:
     print("---\nname: herdr\n---\nShared skill")
 elif sys.argv[1:] == ["integration", "status"]:
-    for agent in ("claude", "codex", "antigravity-cli"):
+    for agent in ("claude", "codex", "antigravity-cli", "omp"):
         print(agent + ": current (v1)")
 elif sys.argv[1:] == ["integration", "install", "antigravity-cli"]:
     # Like Herdr: its own group in agy's hooks file, other groups kept.
@@ -29,6 +29,10 @@ elif sys.argv[1:] == ["integration", "install", "antigravity-cli"]:
     entry = {"command": shlex.join(["bash", str(hook), "session"]), "timeout": 10, "type": "command"}
     data["herdr"] = {"PreInvocation": [entry]}
     settings.write_text(json.dumps(data))
+elif sys.argv[1:] == ["integration", "install", "omp"]:
+    hook = home / ".omp/agent/extensions/herdr-omp-agent-state.ts"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("native extension")
 elif sys.argv[1:3] == ["integration", "install"]:
     agent = sys.argv[3]
     assert agent in ("claude", "codex"), agent
@@ -92,6 +96,13 @@ class WithHerdr(InstallerTestCase):
         before = self.snapshot()
         self.assertIn("Nothing to change", self.run_install("--herdr", "--apply").stdout)
         self.assertEqual(before, self.snapshot())
+
+    def test_omp_gets_the_extension_once(self):
+        (self.home / ".omp/agent").mkdir(parents=True)
+        self.run_install("--herdr", "--apply")
+        extension = self.home / ".omp/agent/extensions/herdr-omp-agent-state.ts"
+        self.assertEqual(extension.read_text(), "native extension")
+        self.assertIn("Nothing to change", self.run_install("--herdr", "--apply").stdout)
 
     def test_repair_registration_preserves_config_and_custom_skill(self):
         codex = self.home / ".codex"

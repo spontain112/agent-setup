@@ -10,7 +10,7 @@ TASKS run silently: their output is discarded. CONTEXT_TASKS print plain
 text for the agent to read (ADR 0002). They run only when the owner opted
 in (`session_context` in ~/.config/agent-setup/settings.json, which
 `install.py --session-context` sets) and the input is a known agent's:
-Claude Code and Codex send `session_id`, the Antigravity CLI (agy) sends
+Claude Code, Codex and omp send `session_id`, the Antigravity CLI (agy) sends
 `conversationId`. Without the opt-in the input is not read. A context
 task gets {"session_id": ..., "cwd": ...} on standard input, in UTF-8.
 What they print is joined and wrapped once, in the shape
@@ -112,7 +112,7 @@ def read_input(seconds_left):
 
 def normalised(text):
     """(shape, input for context tasks) from an agent's input; shape is
-    "agy", "hook" (Claude Code, Codex) or None for anything else."""
+    "agy", "hook" (Claude Code, Codex, omp) or None for anything else."""
     try:
         data = json.loads(text)
     except ValueError:

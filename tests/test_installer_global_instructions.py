@@ -38,6 +38,7 @@ class InstructionsTestCase(TempHomeTestCase):
         self.claude_md = self.home / ".claude" / "CLAUDE.md"
         self.codex_md = self.home / ".codex" / "AGENTS.md"
         self.pi_md = self.home / ".pi" / "agent" / "AGENTS.md"
+        self.omp_md = self.home / ".omp" / "agent" / "AGENTS.md"
         self.shared_md = self.home / ".agents" / "AGENTS.md"
 
     def env(self, **extra):
@@ -103,9 +104,9 @@ class FreshHome(InstructionsTestCase):
         self.assertIn("~/.claude/CLAUDE.md", result.stdout)
 
     def test_instructions_are_linked_into_every_detected_agent(self):
-        self.install_agents(".claude", ".codex", ".pi/agent")
+        self.install_agents(".claude", ".codex", ".pi/agent", ".omp/agent")
         self.run_install("--apply")
-        for path in (self.claude_md, self.codex_md, self.pi_md):
+        for path in (self.claude_md, self.codex_md, self.pi_md, self.omp_md):
             self.assertLinkTo(path, self.instructions)
             self.assertEqual(self.backups(path), [])
 
