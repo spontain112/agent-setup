@@ -73,8 +73,17 @@ A hook is one Python file using only the standard library. It reads one JSON obj
 | Hook | Runs | Result |
 | --- | --- | --- |
 | `hooks/skills_guard.py` | before a file write | exit 0 allows; exit 2 blocks, with the explanation on standard error |
+| `hooks/command_guard.py` | before a shell command or a piece of code | always exit 0; prints a JSON object with `permissionDecision: "ask"` when the owner has to be asked, otherwise nothing |
 
 **Skills guard.** Blocks a write that would create a new skill directory in an agent's private skills folder (`.claude/skills`, `.codex/skills`, `.pi/agent/skills`, `.omp/agent/skills`, `.omp/skills`, `.gemini/config/skills`, `.hermes/skills`) and names the shared skills folder (`.agents/skills`) to use instead. Under the home folder it always acts; inside a project only when that project already has `.agents/skills`. Allowed: a skill directory that already exists, the agent-managed folders `synced`, `.trash` and `.system`, and any path that resolves through a link into the shared skills folder. When it blocks a new skill in a project's `.claude/skills`, the message also names the command that makes Claude Code read the project's shared skills folder (`skills_link.py project`, below). It names the clone as `<agent-setup clone>`: the guard does not know where the clone is.
+
+**Command guard.** Asks the owner before a command deletes files recursively, pushes to a remote or merges a pull request. So far only omp is wired to it.
+
+- It takes a shell command from `tool_input.command`, or Python or JavaScript from `tool_input.code` with `tool_input.language`. Its answer has the shape of Claude Code's `PreToolUse` hooks, with one line per finding, such as `pushes to a remote: git push origin main`.
+- It reads a command the way a shell does. Options in another order, quotes, chains, `sudo`, `xargs`, `bash -c`, `ssh`, `$(...)`, here-documents and git aliases do not hide a command, and a commit message that mentions `git push` is not taken for one.
+- Deleting covers `rm -r`, `find -delete`, `git clean`, `git rm -r`, `git worktree remove --force`, `rsync --delete`, `rimraf`, the Windows commands, and library calls such as `shutil.rmtree` and `fs.rm` with `recursive`. Merging covers `gh pr merge` and the same through GitHub's API.
+- In code, every string that reads as such a command counts, also one that is only printed or written to a file.
+- It does not see a command that is not written out: one in a script file or a Makefile, or one put together from variables. It is a question to the owner, not a sandbox.
 
 ## Session start
 
@@ -207,6 +216,7 @@ Steps so far:
 | `pi_skills_guard` | pi runs the skills guard before `write` and `edit`; replaces an earlier `skills-guard.ts` extension |
 | `pi_session_start` | pi runs `hooks/session_start.py` when a session starts or is resumed |
 | `omp_skills_guard` | omp runs the skills guard before `write`, `edit` and `apply_patch` |
+| `omp_command_guard` | omp runs the command guard before `bash`, `eval` and a push by its `github` tool |
 | `omp_context_status` | omp shows how full the context window is, in numbers |
 | `omp_session_start` | omp runs `hooks/session_start.py` when a session starts, is switched to or is cleared, and gets the session context |
 | `herdr` | With `--herdr`, install the shared skill and integrations for detected agents |
@@ -231,16 +241,19 @@ A missing interpreter or hook, any other exit status or a timeout lets the call 
 
 ## omp adapter
 
-`adapters/omp/` holds three extensions. omp also loads pi's extensions, but pi's do not fit: omp's `session_start` event does not say why the session started, its `edit` can create a file through a patch, and it can give the model session context.
+`adapters/omp/` holds four extensions. omp also loads pi's extensions, but pi's do not fit: omp's `session_start` event does not say why the session started, its `edit` can create a file through a patch, and it can give the model session context.
 
 | Extension | omp event | Does |
 | --- | --- | --- |
 | `skills-guard.ts` | `tool_call` for `write`, `edit` and `apply_patch` | runs `hooks/skills_guard.py`; exit 2 blocks the call with the hook's explanation |
+| `command-guard.ts` | `tool_call` for `bash`, `eval` and `github` | runs `hooks/command_guard.py` and asks the owner about what it finds. Without a yes the call is blocked, also where nobody can be asked: `omp -p` and subagents |
 | `session-start.ts` | `session_start`, `session_switch`, `session_clear` | starts `hooks/session_start.py` without waiting for it; not in a subagent |
 | | `before_agent_start` | waits for the session context, if any, and adds it to the first prompt as a message that omp does not show |
 | `context-status.ts` | the end of a turn, and whatever starts, clears, compacts or switches a session | shows the context window as a status, such as `32% 321k/1M`; runs no hook |
 
-The guard sees what a tool call names. It does not see a file that a `bash` command writes; that holds for every agent. As with pi, anything that goes wrong lets the call or the prompt through unchanged.
+omp's `eval` can run a shell command without a `bash` call, so the command guard reads the cell's code. A `bash` call the cell makes comes by as a call of its own and is not asked about twice. omp's own `bash.patterns` prompts are separate: a rule there for the same command asks once more.
+
+The skills guard sees what a tool call names. It does not see a file that a `bash` command writes; that holds for every agent. As with pi, anything that goes wrong lets the call or the prompt through unchanged.
 
 ## Tests
 

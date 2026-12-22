@@ -16,6 +16,7 @@ ADAPTERS = REPO / "adapters" / "omp"
 GUARD = "agent-setup-skills-guard.ts"
 SESSION_START = "agent-setup-session-start.ts"
 CONTEXT_STATUS = "agent-setup-context-status.ts"
+COMMAND_GUARD = "agent-setup-command-guard.ts"
 PROMPT = ["before_agent_start", {"reason": "prompt"}]
 ACCEPTED = ["agent_start", {}]
 START = ["session_start", {}]
@@ -55,7 +56,8 @@ class Install(OmpTestCase):
         self.omp.mkdir(parents=True)
         self.run_install("--apply")
         self.assertEqual(
-            sorted(p.name for p in self.extensions.iterdir()), sorted([GUARD, SESSION_START, CONTEXT_STATUS])
+            sorted(p.name for p in self.extensions.iterdir()),
+            sorted([GUARD, SESSION_START, CONTEXT_STATUS, COMMAND_GUARD]),
         )
 
     def test_omp_absent_gets_nothing_and_is_reported(self):
@@ -129,6 +131,86 @@ class Guard(OmpTestCase):
         # The default edit format carries raw source lines, this repo's tests included.
         text = "@@:open notes.md\n@@:find\nold\n@@:rep\n*** Add File: %s\n" % self.new_skill
         self.assertIsNone(self.call("edit", {"input": text}))
+
+
+class CommandGuard(OmpTestCase):
+    """The installed command guard, with the real hook."""
+
+    PUSH = {"command": "git push"}
+
+    def setUp(self):
+        super().setUp()
+        self.omp.mkdir(parents=True)
+        self.run_install("--apply")
+
+    def calls(self, *calls, file=None, config=None):
+        """What omp gets back per call, and the questions the owner got.
+        Each call is (tool, input, more fields of the event)."""
+        events = [["tool_call", dict({"toolName": tool, "input": given}, **more)] for tool, given, more in calls]
+        driven = self.drive(file or self.extensions / COMMAND_GUARD, *events, config=config)
+        return [result for (result,) in driven["results"]], [title for title, _ in driven["questions"]]
+
+    def test_a_yes_runs_the_call(self):
+        (result,), (question,) = self.calls(("bash", self.PUSH, {"answer": "Yes"}))
+        self.assertNotIn("block", result)
+        self.assertIn("said yes", result["additionalContext"])
+        self.assertIn("pushes to a remote: git push", question)
+
+    def test_a_no_or_no_answer_blocks_it(self):
+        for answer in ("No", "dismissed"):
+            with self.subTest(answer):
+                (result,), _ = self.calls(("bash", self.PUSH, {"answer": answer}))
+                self.assertIs(result["block"], True)
+                self.assertIn("said no", result["reason"])
+
+    def test_no_is_the_first_choice(self):
+        event = ["tool_call", {"toolName": "bash", "input": self.PUSH, "answer": "No"}]
+        ((_, options),) = self.drive(self.extensions / COMMAND_GUARD, event)["questions"]
+        self.assertTrue(options[0].startswith("No"))
+
+    def test_with_nobody_to_ask_it_is_blocked(self):
+        (result,), questions = self.calls(("bash", self.PUSH, {}))
+        self.assertIs(result["block"], True)
+        self.assertIn("nobody can be asked", result["reason"])
+        self.assertEqual(questions, [])
+
+    def test_eval_and_the_github_tool_are_checked(self):
+        calls = [
+            ("eval", {"language": "py", "code": "sh('git push')"}, {}),
+            ("eval", {"language": "js", "code": "// it's\nawait sh`git push`"}, {}),
+            ("github", {"op": "pr_push"}, {}),
+        ]
+        results, _ = self.calls(*calls)
+        self.assertEqual([result["block"] for result in results], [True] * 3)
+
+    def test_ordinary_calls_are_not_asked_about(self):
+        calls = [
+            ("bash", {"command": "git status"}, {}),
+            ("bash", None, {}),
+            ("eval", {"language": "py", "code": "print(1)"}, {}),
+            ("write", {"path": "x.sh", "content": "git push"}, {}),
+            ("github", {"op": "pr_create"}, {}),
+        ]
+        self.assertEqual(self.calls(*calls), ([None] * 5, []))
+
+    def test_a_cell_the_owner_approved_is_not_asked_about_again(self):
+        cell = ("eval", {"language": "py", "code": "await tool.bash({'command': 'git push'})"},
+                {"toolCallId": "cell", "answer": "Yes"})
+        inner = {"parentToolCallId": "cell", "answer": "No"}
+        results, questions = self.calls(cell, ("bash", self.PUSH, inner), ("bash", {"command": "rm -rf x"}, inner))
+        self.assertNotIn("block", results[0])
+        self.assertIsNone(results[1])
+        self.assertIs(results[2]["block"], True)  # the cell's code did not show this one
+        self.assertEqual(len(questions), 2)
+
+    def test_a_guard_that_cannot_run_lets_the_call_through(self):
+        adapter = ADAPTERS / "command-guard.ts"
+        for config in (self.config(), self.config(python=str(self.work / "no-such-python")), {"python": None}):
+            with self.subTest(config=config):
+                self.assertEqual(self.calls(("bash", self.PUSH, {}), file=adapter, config=config)[0], [None])
+        self.stand_in_hook("command_guard.py", "import time\ntime.sleep(30)\n")
+        slow = self.config(timeout=500)
+        self.assertEqual(self.calls(("bash", self.PUSH, {}), file=adapter, config=slow)[0], [None])
 
 
 class SessionStart(OmpTestCase):
