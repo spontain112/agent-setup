@@ -55,6 +55,18 @@ def set_hook(ctx, event, script, matcher=None, timeout=10, status_message=None, 
         )
 
 
+def remove_hook(ctx, event, script, legacy=()):
+    """Stop Codex from running hooks/<script>, or one of the `legacy`
+    programs, on `event`."""
+    path = hooks_file(ctx)
+    if path is None:
+        return
+    ctx.edit_json(
+        path, lambda data: hook_entries.remove(ctx, data, event, script, legacy),
+        "%s %s hook %s removed" % (AGENT, event, script),
+    )
+
+
 def _hooks_turned_on(config):
     """Whether config.toml has `hooks = true`, under [features] or at the
     top level. A small line reader, because the standard library reads TOML
