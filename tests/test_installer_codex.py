@@ -1,5 +1,5 @@
-"""Installer steps for Codex: both hooks and the session-start program are
-merged into ~/.codex/hooks.json, and the report says what the owner still
+"""Installer steps for Codex: the skills guard and the session-start program
+are merged into ~/.codex/hooks.json, and the report says what the owner still
 has to do before Codex runs them."""
 import json
 import subprocess
@@ -82,7 +82,7 @@ class CodexTestCase(InstallerTestCase):
 
 
 class CodexPresent(CodexTestCase):
-    def test_apply_wires_both_hooks_and_session_start(self):
+    def test_apply_wires_the_guard_and_session_start(self):
         self.install_codex()
         self.run_install("--apply")
         ((matcher, guard),) = self.entries("PreToolUse")
@@ -90,9 +90,6 @@ class CodexPresent(CodexTestCase):
         self.assertIn("/hooks/skills_guard.py", guard["command"].replace("\\", "/"))
         self.assertEqual(guard["type"], "command")
         self.assertEqual(guard["statusMessage"], "skills-guard")
-        ((matcher, validate),) = self.entries("PostToolUse")
-        self.assertEqual(matcher, PATCH_MATCHER)
-        self.assertIn("/hooks/okf_validate.py", validate["command"].replace("\\", "/"))
         (start,) = self.commands("SessionStart")
         self.assertIn("/hooks/session_start.py", start)
 
@@ -111,13 +108,11 @@ class CodexPresent(CodexTestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn(".agents/skills", result.stderr.replace("\\", "/"))
 
-    def test_earlier_scripts_are_replaced_in_place(self):
+    def test_the_earlier_guard_is_replaced_in_place(self):
         self.install_codex(self.earlier_setup())
         self.run_install("--apply")
         (guard,) = self.commands("PreToolUse")
-        (validate,) = self.commands("PostToolUse")
         self.assertIn("/hooks/skills_guard.py", guard)
-        self.assertIn("/hooks/okf_validate.py", validate)
         text = self.hooks_file.read_text(encoding="utf-8")
         self.assertNotIn(".local", text)
 
@@ -203,12 +198,6 @@ class CodexReport(CodexTestCase):
                 self.install_codex(config=config)
                 lines = [l for l in self.codex_lines(self.run_install()) if "Codex hooks" in l and "config.toml" in l]
                 self.assertEqual(lines, [])
-
-    def test_missing_validator_is_reported_when_only_codex_is_installed(self):
-        self.install_codex()
-        report = self.run_install("--apply").stdout.partition("Inactive:")[2]
-        self.assertIn("OKF validate", report)
-        self.assertIn("validator", report)
 
 
 class CodexStatusLine(CodexTestCase):

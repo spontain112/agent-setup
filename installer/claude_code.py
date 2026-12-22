@@ -33,3 +33,15 @@ def set_hook(ctx, event, script, matcher=None, timeout=10, legacy=()):
         return hook_entries.merge(ctx, groups, group, script, legacy)
 
     ctx.edit_json(path, mutate, "%s %s hook %s" % (AGENT, event, script))
+
+
+def remove_hook(ctx, event, script, legacy=()):
+    """Stop Claude Code from running hooks/<script>, or one of the `legacy`
+    programs, on `event`."""
+    path = settings_file(ctx)
+    if path is None:
+        return
+    ctx.edit_json(
+        path, lambda settings: hook_entries.remove(ctx, settings, event, script, legacy),
+        "%s %s hook %s removed" % (AGENT, event, script),
+    )

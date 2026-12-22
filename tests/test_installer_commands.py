@@ -71,7 +71,7 @@ class WrittenCommands(CloneCopyTestCase):
     def test_every_command_is_silent_and_allows_when_the_clone_is_gone(self):
         self.run_install("--apply")
         commands = self.written_commands()
-        self.assertEqual(len(commands), 7, commands)
+        self.assertEqual(len(commands), 5, commands)
         shutil.rmtree(str(self.clone))
         for where, command in commands.items():
             with self.subTest(where=where):

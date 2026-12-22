@@ -68,12 +68,11 @@ GLOSSARY.md   the vocabulary used in this repo
 
 ## Hooks
 
-A hook is one Python file using only the standard library. It reads one JSON object on standard input and finds nothing relative to its own path, so it runs from any folder it is copied to. Every hook accepts the input of all supported agents: the written path comes from `tool_input.file_path` (Claude Code), `tool_input.path` (pi) or the file lines of a patch in `tool_input.command` (Codex): `*** Add File:` and `*** Move to:` for the skills guard, those and `*** Update File:` for OKF validate. Any setup problem, such as input it cannot read, results in a silent allow.
+A hook is one Python file using only the standard library. It reads one JSON object on standard input and finds nothing relative to its own path, so it runs from any folder it is copied to. Every hook accepts the input of all supported agents: the written path comes from `tool_input.file_path` (Claude Code), `tool_input.path` (pi) or the file lines of a patch in `tool_input.command` (Codex): `*** Add File:` and `*** Move to:`. Any setup problem, such as input it cannot read, results in a silent allow.
 
 | Hook | Runs | Result |
 | --- | --- | --- |
 | `hooks/skills_guard.py` | before a file write | exit 0 allows; exit 2 blocks, with the explanation on standard error |
-| `hooks/okf_validate.py` | after a file write | always exit 0; prints `{"decision": "block", "reason": ...}` when a bundle fails validation, nothing otherwise |
 
 **Skills guard.** Blocks a write that would create a new skill directory in an agent's private skills folder (`.claude/skills`, `.codex/skills`, `.pi/agent/skills`, `.gemini/config/skills`, `.hermes/skills`) and names the shared skills folder (`.agents/skills`) to use instead. Under the home folder it always acts; inside a project only when that project already has `.agents/skills`. Allowed: a skill directory that already exists, the agent-managed folders `synced`, `.trash` and `.system`, and any path that resolves through a link into the shared skills folder. When it blocks a new skill in a project's `.claude/skills`, the message also names the command that makes Claude Code read the project's shared skills folder (`skills_link.py project`, below). It names the clone as `<agent-setup clone>`: the guard does not know where the clone is.
 
@@ -116,15 +115,6 @@ It is skipped silently when the clone has local changes (new files included), wh
 
 Unlike the hooks, the updater finds the clone from its own path: it acts only when it sits in the `hooks/` folder of a git clone that has `install.py` at its root. Copied by hand or installed as a plugin, it does nothing. Setting the `AGENT_SETUP_NO_UPDATE` environment variable to anything turns it off; the test suite does that, so running the tests never updates the clone they run in.
 
-**OKF validate.** After a write to a Markdown file inside an OKF bundle (the nearest ancestor folder whose `index.md` frontmatter has `okf_version`, searched up to the home folder; files in hidden folders are ignored), runs the OKF validator on the bundle with `--strict` and hands its output back to the agent when it fails (bytes in that output that are not UTF-8 are replaced). The validator is not part of this repo. The hook uses the first of:
-
-1. the file named by the `AGENT_SETUP_OKF_VALIDATOR` environment variable, for a layout where the validator is somewhere else. When the variable is set nothing else is tried, so a path that is not a file turns the hook off.
-2. `~/.agents/skills/okf-generate/scripts/validate.py`, the shared skills folder
-3. the newest copy in the Claude Code plugin cache
-4. `~/Projects/okf/open-knowledge-format/skills/okf-generate/scripts/validate.py`, a local clone of the OKF repo
-
-The validator needs PyYAML in the interpreter that runs the hook. Without a validator or without PyYAML the hook does nothing. `python3 hooks/okf_validate.py --status` prints what it would use: `{"validator": <path or null>, "yaml": <true or false>}`.
-
 ## Global instructions
 
 No skills are kept in this repo; every skill comes from its own source and is installed into the shared skills folder.
@@ -158,8 +148,7 @@ agent-setup │ main* │ Opus │ 42% 84k/200k
 install.py                     parses --apply, --herdr and --session-context, runs every step, prints the report
 installer/context.py           Context: what every step works with
 installer/<agent>.py           one module per agent: how to merge an entry into that agent's configuration
-installer/hook_entries.py      the merge of one hook entry, shared by the agents whose configuration has the same shape
-installer/okf_needs.py         what OKF validate needs on a target, shared by the steps that wire it
+installer/hook_entries.py      merging or removing one hook entry, shared by the agents whose configuration has the same shape
 installer/links.py             link a file from the clone into the home folder, or copy it
 installer/steps/<name>.py      one module per step
 ```
@@ -208,12 +197,9 @@ Steps so far:
 | --- | --- |
 | `claude_code_skills_guard` | Claude Code runs the skills guard before `Write`, `Edit` and `NotebookEdit`; replaces an entry for the earlier `skills-guard` script |
 | `claude_code_session_start` | Claude Code runs `hooks/session_start.py` when a session starts, is resumed or is cleared; other `SessionStart` entries are left alone |
-| `claude_code_okf_validate` | Claude Code runs OKF validate after `Write` and `Edit`; replaces an entry for the earlier `okf-validate` script; reports as inactive when no validator or no PyYAML is found (it asks the hook with `--status`) |
 | `codex_skills_guard` | Codex runs the skills guard before every tool call (the guard picks out the `apply_patch` writes); replaces an entry for the earlier `skills-guard` script |
 | `codex_session_start` | Codex runs `hooks/session_start.py` when a session starts or is resumed; other `SessionStart` entries are left alone |
-| `codex_okf_validate` | Codex runs OKF validate after `apply_patch`; replaces an entry for the earlier `okf-validate` script; reports a missing validator or PyYAML like the Claude Code step |
 | `pi_skills_guard` | pi runs the skills guard before `write` and `edit`; replaces an earlier `skills-guard.ts` extension |
-| `pi_okf_validate` | pi runs OKF validate after `write` and `edit`; replaces an earlier `okf-validate.ts` extension; reports like `claude_code_okf_validate` |
 | `pi_session_start` | pi runs `hooks/session_start.py` when a session starts or is resumed |
 | `herdr` | With `--herdr`, install the shared skill and integrations for detected agents |
 | `session_context` | With `--session-context` or `--no-session-context`, records the choice as `session_context` in `~/.config/agent-setup/settings.json`; other settings there are kept |
@@ -221,16 +207,16 @@ Steps so far:
 | `global_instructions` | links `instructions.md` to each installed agent's global instructions file (see above) |
 | `gemini_context_file` | Gemini CLI reads `AGENTS.md` as well as `GEMINI.md`: both names are added to `context.fileName` in `~/.gemini/settings.json`, other names and settings are kept (see above) |
 | `claude_code_status_line` | Claude Code shows the status line from the clone; this setup's own earlier entry is updated and keeps its other options; a different status line that was there before is replaced and stays in the settings backup |
+| `retired_okf_validate` | takes OKF validate, a hook this setup no longer has, out of Claude Code, Codex and pi; other entries and extensions are left alone |
 | `codex_status_line` | reports the `status_line` line to put under `[tui]` in `~/.codex/config.toml` when it is missing or different (see above); the file itself is not edited |
 
 ## pi adapter
 
-`adapters/pi/` holds three extensions. Each passes one pi event to a hook and translates the answer; none decides anything itself.
+`adapters/pi/` holds two extensions. Each passes one pi event to a hook and translates the answer; none decides anything itself.
 
 | Extension | pi event | Does |
 | --- | --- | --- |
 | `skills-guard.ts` | `tool_call` for `write` and `edit` | runs `hooks/skills_guard.py`; exit 2 blocks the call with the hook's explanation |
-| `okf-validate.ts` | `tool_result` for `write` and `edit` | runs `hooks/okf_validate.py`; a block decision is added to the tool result as an error |
 | `session-start.ts` | `session_start` (startup, resume) | starts `hooks/session_start.py` without waiting for it |
 
 A missing interpreter or hook, any other exit status, a timeout or output that is not a decision lets the call through unchanged.
