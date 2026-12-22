@@ -13,7 +13,7 @@ The part of the owner's setup that concerns coding agents: the hooks, skill shar
 _Avoid_: dotfiles, my setup, hooks (when the whole is meant)
 
 **Hook**:
-A check that runs around an agent's file edits. Each hook is written once and is the same for every agent and every target.
+A check that runs around an agent's file edits or commands. Each hook is written once and is the same for every agent and every target.
 _Avoid_: plugin, guard (for hooks in general)
 
 **Adapter**:
