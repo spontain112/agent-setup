@@ -15,6 +15,7 @@ DRIVER = REPO / "tests" / "omp_driver.mjs"
 ADAPTERS = REPO / "adapters" / "omp"
 GUARD = "agent-setup-skills-guard.ts"
 SESSION_START = "agent-setup-session-start.ts"
+CONTEXT_STATUS = "agent-setup-context-status.ts"
 PROMPT = ["before_agent_start", {"reason": "prompt"}]
 ACCEPTED = ["agent_start", {}]
 START = ["session_start", {}]
@@ -27,8 +28,11 @@ class OmpTestCase(InstallerTestCase):
         self.extensions = self.omp / "extensions"
         self.hooks = self.work / "hooks"  # stand-in hooks
 
-    def fire(self, file, *events, config=None, kind="main"):
+    def fire(self, file, *events, **options):
         """What the handlers of `file` return, per event."""
+        return self.drive(file, *events, **options)["results"]
+
+    def drive(self, file, *events, config=None, kind="main"):
         if not node():
             self.skipTest("node is not available or cannot load .ts files")
         result = self.run_program(
@@ -50,7 +54,9 @@ class Install(OmpTestCase):
     def test_omp_present_gets_the_extensions(self):
         self.omp.mkdir(parents=True)
         self.run_install("--apply")
-        self.assertEqual(sorted(p.name for p in self.extensions.iterdir()), sorted([GUARD, SESSION_START]))
+        self.assertEqual(
+            sorted(p.name for p in self.extensions.iterdir()), sorted([GUARD, SESSION_START, CONTEXT_STATUS])
+        )
 
     def test_omp_absent_gets_nothing_and_is_reported(self):
         result = self.run_install("--apply")
@@ -195,6 +201,46 @@ class SessionStart(OmpTestCase):
         self.run_install("--apply")
         self.assertEqual(self.fire(self.extensions / SESSION_START, START, PROMPT), [[None], [None]])
         self.assertTrue((self.claude / "skills" / "shared-skill" / "SKILL.md").is_file())
+
+
+class ContextStatus(OmpTestCase):
+    """The context window in numbers, as the installed extension sets it."""
+
+    def setUp(self):
+        super().setUp()
+        self.omp.mkdir(parents=True)
+        self.run_install("--apply")
+
+    def shown(self, *events, **options):
+        """The texts set for `events`, each (event name, tokens, window size)."""
+        fired = [[name, {"usage": {"tokens": tokens, "contextWindow": size}}] for name, tokens, size in events]
+        statuses = self.drive(self.extensions / CONTEXT_STATUS, *fired, **options)["statuses"]
+        self.assertLessEqual({key for key, _ in statuses}, {"context"})
+        return [text for _, text in statuses]
+
+    def test_share_tokens_and_window_size(self):
+        cases = {
+            (0, 200000): "0% 0/200k",
+            (950, 200000): "0% 950/200k",
+            (84200, 200000): "42% 84k/200k",
+            (321000, 1000000): "32% 321k/1M",
+            (999700, 1000000): "100% 1M/1M",
+            (1250000, 2000000): "63% 1.3M/2M",
+        }
+        self.assertEqual(self.shown(*[("turn_end", *case) for case in cases]), list(cases.values()))
+
+    def test_it_follows_everything_that_changes_the_context(self):
+        for event in ("session_start", "turn_end", "session_compact", "session_clear", "session_switch"):
+            with self.subTest(event):
+                self.assertEqual(self.shown((event, 84000, 200000)), ["42% 84k/200k"])
+
+    def test_it_is_cleared_when_the_usage_is_not_known(self):
+        self.assertEqual(self.shown(("session_compact", None, 200000), ("turn_end", 5, 0)), [None, None])
+        unknown = self.drive(self.extensions / CONTEXT_STATUS, ["session_start", {}])
+        self.assertEqual(unknown["statuses"], [["context", None]])
+
+    def test_a_subagent_does_not_change_it(self):
+        self.assertEqual(self.shown(("turn_end", 84000, 200000), kind="sub"), [])
 
 
 if __name__ == "__main__":

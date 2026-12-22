@@ -1,6 +1,7 @@
 // Stands in for omp in the tests: loads one extension the way omp does,
 // fires events at it in order and prints, as JSON, what the handlers of
-// each event returned.
+// each event returned and the statuses they set. The context usage during
+// an event is that event's `usage`.
 //
 //   node omp_driver.mjs <extension file> <config JSON or -> <[[event name, event], ...] JSON> <cwd> [agent kind]
 //
@@ -16,13 +17,20 @@ const extension = config === "-" ? module.default : module.default(JSON.parse(co
 const handlers = [];
 await extension({ on: (name, handler) => handlers.push([name, handler]) });
 
-const ctx = { cwd, agent: { kind }, sessionManager: { getSessionId: () => "s-1" } };
+const statuses = [];
+const ctx = {
+  cwd,
+  agent: { kind },
+  sessionManager: { getSessionId: () => "s-1" },
+  ui: { setStatus: (key, text) => statuses.push([key, text ?? null]) },
+};
 const results = [];
 for (const [eventName, event] of JSON.parse(events)) {
   const returned = [];
+  ctx.getContextUsage = () => event.usage;
   for (const [name, handler] of handlers) {
     if (name === eventName) returned.push((await handler(event, ctx)) ?? null);
   }
   results.push(returned);
 }
-console.log(JSON.stringify(results));
+console.log(JSON.stringify({ results, statuses }));
