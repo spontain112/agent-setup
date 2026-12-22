@@ -48,6 +48,67 @@ class Worktree(TempHomeTestCase):
         self.assertNotEqual(result.returncode, 0)
         return result
 
+    def list_rows(self, *args, cwd=None):
+        result = self.run_python(WORKTREE, "list", *args, cwd=cwd or self.repo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [tuple(line.split("\t")) for line in result.stdout.splitlines()[1:]]
+
+    def test_list_from_a_linked_checkout_shows_the_whole_repo(self):
+        linked = self.work / "elsewhere ü"
+        detached = self.work / "detached"
+        git("worktree", "add", "-q", "-b", "fix/widget", linked, cwd=self.repo)
+        git("commit", "-q", "--allow-empty", "-m", "Adjust widget", cwd=linked)
+        git("worktree", "add", "-q", "--detach", detached, cwd=self.repo)
+        (self.repo / "untracked").touch()
+        (linked / "staged").touch()
+        git("add", "staged", cwd=linked)
+
+        self.assertEqual(set(self.list_rows(cwd=linked)), {
+            (self.repo.name, "main", "dirty", "one", str(self.repo)),
+            (self.repo.name, "fix/widget", "dirty", "Adjust widget", str(linked)),
+            (self.repo.name, "detached", "clean", "one", str(detached)),
+        })
+
+    def test_list_under_deduplicates_and_finds_worktrees_outside_the_folder(self):
+        group = self.work / "projects"
+        group.mkdir()
+        repos = [group / name for name in ("alpha", "beta")]
+        for repo in repos:
+            git("init", "-q", "-b", "main", repo)
+            git("commit", "-q", "--allow-empty", "-m", repo.name, cwd=repo)
+        linked = group / "alpha-linked"
+        outside = self.work / "outside"
+        git("worktree", "add", "-q", "-b", "linked", linked, cwd=repos[0])
+        git("worktree", "add", "-q", "-b", "outside", outside, cwd=repos[0])
+        (group / "not-a-repo").mkdir()
+
+        self.inside_herdr = True
+        rows = self.list_rows("--under", group, cwd=self.work)
+        self.assertCountEqual(rows, [
+            ("alpha", "main", "clean", "alpha", str(repos[0])),
+            ("alpha", "linked", "clean", "alpha", str(linked)),
+            ("alpha", "outside", "clean", "alpha", str(outside)),
+            ("beta", "main", "clean", "beta", str(repos[1])),
+        ])
+
+    def test_list_keeps_a_missing_checkout_and_its_last_commit(self):
+        missing = self.work / "missing"
+        git("worktree", "add", "-q", "--no-checkout", "-b", "later", missing, cwd=self.repo)
+        missing.rename(self.work / "moved")
+
+        self.assertIn((self.repo.name, "later", "missing", "one", str(missing)), self.list_rows())
+
+    def test_list_reports_an_unborn_branch(self):
+        empty = self.work / "empty"
+        git("init", "-q", "-b", "new", empty)
+        self.assertEqual(self.list_rows(cwd=empty), [("empty", "new", "clean", "-", str(empty))])
+
+    def test_list_under_refuses_a_missing_folder(self):
+        missing = self.work / "no-such-folder"
+        result = self.worktree("list", "--under", missing, ok=False)
+        self.assertIn("not a directory", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_the_default_place_is_herdrs_folder(self):
         self.assertEqual(self.worktree("path", "fix"), self.default_root / "my-repo-ü" / "fix")
 
