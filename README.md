@@ -205,6 +205,7 @@ Steps so far:
 | `pi_skills_guard` | pi runs the skills guard before `write` and `edit`; replaces an earlier `skills-guard.ts` extension |
 | `pi_session_start` | pi runs `hooks/session_start.py` when a session starts or is resumed |
 | `omp_skills_guard` | omp runs the skills guard before `write`, `edit` and `apply_patch` |
+| `omp_context_status` | omp shows how full the context window is, in numbers |
 | `omp_session_start` | omp runs `hooks/session_start.py` when a session starts, is switched to or is cleared, and gets the session context |
 | `herdr` | With `--herdr`, install the shared skill and integrations for detected agents |
 | `session_context` | With `--session-context` or `--no-session-context`, records the choice as `session_context` in `~/.config/agent-setup/settings.json`; other settings there are kept |
@@ -228,13 +229,14 @@ A missing interpreter or hook, any other exit status or a timeout lets the call 
 
 ## omp adapter
 
-`adapters/omp/` holds two extensions. omp also loads pi's extensions, but pi's do not fit: omp's `session_start` event does not say why the session started, its `edit` can create a file through a patch, and it can give the model session context.
+`adapters/omp/` holds three extensions. omp also loads pi's extensions, but pi's do not fit: omp's `session_start` event does not say why the session started, its `edit` can create a file through a patch, and it can give the model session context.
 
 | Extension | omp event | Does |
 | --- | --- | --- |
 | `skills-guard.ts` | `tool_call` for `write`, `edit` and `apply_patch` | runs `hooks/skills_guard.py`; exit 2 blocks the call with the hook's explanation |
 | `session-start.ts` | `session_start`, `session_switch`, `session_clear` | starts `hooks/session_start.py` without waiting for it; not in a subagent |
 | | `before_agent_start` | waits for the session context, if any, and adds it to the first prompt as a message that omp does not show |
+| `context-status.ts` | the end of a turn, and whatever starts, clears, compacts or switches a session | shows the context window as a status, such as `32% 321k/1M`; runs no hook |
 
 The guard sees what a tool call names. It does not see a file that a `bash` command writes; that holds for every agent. As with pi, anything that goes wrong lets the call or the prompt through unchanged.
 
