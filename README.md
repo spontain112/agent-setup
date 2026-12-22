@@ -37,8 +37,8 @@ The installer uses `herdr --skill` to create `~/.agents/skills/herdr/SKILL.md`.
 It leaves an existing skill or link in place and reports differences. The normal
 session-start linker makes the skill available to Claude Code.
 
-The installer checks Claude Code, Codex, pi, Antigravity CLI, Copilot CLI and
-OpenCode in their default config folders. It uses the installed Herdr version
+The installer checks Claude Code, Codex, pi, omp, Antigravity CLI, Copilot CLI
+and OpenCode in their default config folders. It uses the installed Herdr version
 to generate missing or outdated integrations. For Claude Code and Codex it
 generates the hook in a temporary home and merges the session entry into the
 real settings. This preserves Codex's hook setting and replaces paths from a
@@ -68,13 +68,13 @@ GLOSSARY.md   the vocabulary used in this repo
 
 ## Hooks
 
-A hook is one Python file using only the standard library. It reads one JSON object on standard input and finds nothing relative to its own path, so it runs from any folder it is copied to. Every hook accepts the input of all supported agents: the written path comes from `tool_input.file_path` (Claude Code), `tool_input.path` (pi) or the file lines of a patch in `tool_input.command` (Codex): `*** Add File:` and `*** Move to:`. Any setup problem, such as input it cannot read, results in a silent allow.
+A hook is one Python file using only the standard library. It reads one JSON object on standard input and finds nothing relative to its own path, so it runs from any folder it is copied to. Every hook accepts the input of all supported agents: the written path comes from `tool_input.file_path` (Claude Code), `tool_input.path` (pi, omp) or the file lines of a patch in `tool_input.command` (Codex, omp): `*** Add File:` and `*** Move to:`. Any setup problem, such as input it cannot read, results in a silent allow.
 
 | Hook | Runs | Result |
 | --- | --- | --- |
 | `hooks/skills_guard.py` | before a file write | exit 0 allows; exit 2 blocks, with the explanation on standard error |
 
-**Skills guard.** Blocks a write that would create a new skill directory in an agent's private skills folder (`.claude/skills`, `.codex/skills`, `.pi/agent/skills`, `.gemini/config/skills`, `.hermes/skills`) and names the shared skills folder (`.agents/skills`) to use instead. Under the home folder it always acts; inside a project only when that project already has `.agents/skills`. Allowed: a skill directory that already exists, the agent-managed folders `synced`, `.trash` and `.system`, and any path that resolves through a link into the shared skills folder. When it blocks a new skill in a project's `.claude/skills`, the message also names the command that makes Claude Code read the project's shared skills folder (`skills_link.py project`, below). It names the clone as `<agent-setup clone>`: the guard does not know where the clone is.
+**Skills guard.** Blocks a write that would create a new skill directory in an agent's private skills folder (`.claude/skills`, `.codex/skills`, `.pi/agent/skills`, `.omp/agent/skills`, `.omp/skills`, `.gemini/config/skills`, `.hermes/skills`) and names the shared skills folder (`.agents/skills`) to use instead. Under the home folder it always acts; inside a project only when that project already has `.agents/skills`. Allowed: a skill directory that already exists, the agent-managed folders `synced`, `.trash` and `.system`, and any path that resolves through a link into the shared skills folder. When it blocks a new skill in a project's `.claude/skills`, the message also names the command that makes Claude Code read the project's shared skills folder (`skills_link.py project`, below). It names the clone as `<agent-setup clone>`: the guard does not know where the clone is.
 
 ## Session start
 
@@ -89,16 +89,16 @@ Each agent has one session-start entry, and it runs `hooks/session_start.py`. Th
 
 An adapter for another agent wires its session-start event to `ctx.hook_command("session_start.py")`, the same way it wires a hook. (`hook_command` and `set_hook` are named after the folder and the agents' configuration key; they serve the session-start program too.)
 
-**Session context.** With `python3 install.py --session-context --apply`, each Claude Code, Codex and Antigravity CLI session starts knowing which other agents run in Herdr and which worktrees of its repo look done with. It is off by default; `--no-session-context` turns it off again. The choice is kept as `session_context` in `~/.config/agent-setup/settings.json`, so the daily updater's runs keep it. The decision and its limits are in [ADR 0002](docs/adr/0002-session-start-may-print-context.md).
+**Session context.** With `python3 install.py --session-context --apply`, each Claude Code, Codex, omp and Antigravity CLI session starts knowing which other agents run in Herdr and which worktrees of its repo look done with. It is off by default; `--no-session-context` turns it off again. The choice is kept as `session_context` in `~/.config/agent-setup/settings.json`, so the daily updater's runs keep it. The decision and its limits are in [ADR 0002](docs/adr/0002-session-start-may-print-context.md).
 
-Without the opt-in the session-start program does not read the agent's input. With it, it reads that input as UTF-8 for at most 2 seconds (`session_id` from Claude Code and Codex, `conversationId` from agy, the project folder from `cwd`) and hands each context task `{"session_id": ..., "cwd": ...}`. The context tasks run beside the silent tasks with 6 seconds of their own (`AGENT_SETUP_CONTEXT_TIMEOUT`), never prompt, and are killed with their child processes when time is up; what the others printed is kept. Their text is joined, capped and printed once as `hookSpecificOutput.additionalContext` (Claude Code, Codex) or `injectSteps[].systemMessage` (agy). With nothing to say it prints nothing. pi starts the program without input and discards its output, so pi gets no context. Names, folders and branches are cleaned and capped before they reach a model; terminal titles are left out. The context tasks and the worktree command find `git`, `gh` and `herdr` only in absolute folders on `PATH`, never in the current folder, so a repo cannot plant a program of that name.
+Without the opt-in the session-start program does not read the agent's input. With it, it reads that input as UTF-8 for at most 2 seconds (`session_id` from Claude Code, Codex and omp, `conversationId` from agy, the project folder from `cwd`) and hands each context task `{"session_id": ..., "cwd": ...}`. The context tasks run beside the silent tasks with 6 seconds of their own (`AGENT_SETUP_CONTEXT_TIMEOUT`), never prompt, and are killed with their child processes when time is up; what the others printed is kept. Their text is joined, capped and printed once as `hookSpecificOutput.additionalContext` (Claude Code, Codex, omp) or `injectSteps[].systemMessage` (agy). With nothing to say it prints nothing. pi starts the program without input and discards its output, so pi gets no context. Names, folders and branches are cleaned and capped before they reach a model; terminal titles are left out. The context tasks and the worktree command find `git`, `gh` and `herdr` only in absolute folders on `PATH`, never in the current folder, so a repo cannot plant a program of that name.
 
 - `context_agents.py` runs only inside Herdr (`HERDR_ENV=1`). It lists `herdr agent list` minus this session, found by session id or by its pane (`HERDR_PANE_ID`).
 - `context_worktrees.py` reports linked worktrees of the session's repo as candidates, and removes nothing: a folder that is gone; a branch whose newest pull request (from `gh`) is merged, or closed without merging, with no commit after that pull request's head; a detached checkout already in the main branch. Its warning (candidates only, ask the user) comes before the rows. It leaves out locked worktrees and those this session, the folder a sweep is run from or another Herdr agent works in, ignores inherited `GIT_DIR` and `GIT_WORK_TREE`, and counts uncommitted files (`node_modules` aside), saying so when git cannot tell. Without `gh` it reports what needs no GitHub. A sweep of other repos is a command to run on request: `python3 hooks/context_worktrees.py --all <repo or folder of repos>...`.
 
 **Worktree command.** `hooks/worktree.py path <branch>` prints where a new worktree goes, and `hooks/worktree.py create <branch> [--base <ref>]` creates it there, through `herdr worktree create` inside Herdr and `git worktree add` otherwise. A new branch starts at the commit, or `--base`, of the checkout the command is run from. Every worktree lands in `<root>/<repo>/<branch>` (the repo named after its main checkout, unsafe characters turned into `-`, a name Windows reserves such as `aux` prefixed with `_`, a taken name numbered). The root is Herdr's `~/.herdr/worktrees` inside Herdr and by default; outside Herdr, `worktree_root` in `~/.config/agent-setup/settings.json` names another. The global instructions point agents at it.
 
-**Skill linker.** Codex and pi read the shared skills folder themselves; Claude Code only reads `.claude/skills`, so each shared skill is linked into it. The linker links what is missing, leaves anything already there alone, and removes its own links whose skill is gone. It does nothing when Claude Code is not installed, prints only what it changed, and always exits 0. Links are symbolic links, and directory junctions on native Windows, which need no administrator rights.
+**Skill linker.** Codex, pi and omp read the shared skills folder themselves; Claude Code only reads `.claude/skills`, so each shared skill is linked into it. The linker links what is missing, leaves anything already there alone, and removes its own links whose skill is gone. It does nothing when Claude Code is not installed, prints only what it changed, and always exits 0. Links are symbolic links, and directory junctions on native Windows, which need no administrator rights.
 
 Shared skills inside a project are set up by hand, once per project:
 
@@ -119,7 +119,7 @@ Unlike the hooks, the updater finds the clone from its own path: it acts only wh
 
 No skills are kept in this repo; every skill comes from its own source and is installed into the shared skills folder.
 
-`instructions.md` is linked to the file each installed agent reads: `~/.claude/CLAUDE.md` (Claude Code), `~/.codex/AGENTS.md` (Codex), `~/.pi/agent/AGENTS.md` (pi), `~/.gemini/GEMINI.md` (Gemini CLI). Each link points straight at the clone.
+`instructions.md` is linked to the file each installed agent reads: `~/.claude/CLAUDE.md` (Claude Code), `~/.codex/AGENTS.md` (Codex), `~/.pi/agent/AGENTS.md` (pi), `~/.omp/agent/AGENTS.md` (omp), `~/.gemini/GEMINI.md` (Gemini CLI). Each link points straight at the clone.
 
 | Found at that place | The installer |
 | --- | --- |
@@ -128,9 +128,9 @@ No skills are kept in this repo; every skill comes from its own source and is in
 | a file with identical content | replaces it by the link, no backup |
 | a file with other content | copies it to `<name>.bak.<timestamp>`, then replaces it, and says so in the report |
 
-None of the agents set up here reads `~/.agents/AGENTS.md`, so the installer never creates it. Some other agents do read it, and Omarchy's `omarchy agent instructions` treats it as the one shared file it links every agent's instructions to. Where it exists (an earlier setup or Omarchy put it there) it is handled by the same rules and ends up as a link to `instructions.md`, so no second version of the instructions stays behind and Omarchy's links reach the same file. Omarchy writes its own header into that shared file when it is blank, which would leave the clone with local changes, so `instructions.md` is never left empty.
+None of the agents set up here needs `~/.agents/AGENTS.md`, so the installer never creates it (omp reads it only when it has no file of its own). Some other agents do read it, and Omarchy's `omarchy agent instructions` treats it as the one shared file it links every agent's instructions to. Where it exists (an earlier setup or Omarchy put it there) it is handled by the same rules and ends up as a link to `instructions.md`, so no second version of the instructions stays behind and Omarchy's links reach the same file. Omarchy writes its own header into that shared file when it is blank, which would leave the clone with local changes, so `instructions.md` is never left empty.
 
-**Project instructions in Gemini CLI.** Codex and pi read a project's `AGENTS.md` themselves, and Claude Code reads it through a `CLAUDE.md` that imports it. Gemini CLI looks only for `GEMINI.md` unless its settings name other files, so the `gemini_context_file` step adds `AGENTS.md` and `GEMINI.md` to `context.fileName` in `~/.gemini/settings.json`, keeping any names already there. Gemini CLI's hooks are not wired yet.
+**Project instructions in Gemini CLI.** Codex, pi and omp read a project's `AGENTS.md` themselves, and Claude Code reads it through a `CLAUDE.md` that imports it. Gemini CLI looks only for `GEMINI.md` unless its settings name other files, so the `gemini_context_file` step adds `AGENTS.md` and `GEMINI.md` to `context.fileName` in `~/.gemini/settings.json`, keeping any names already there. Gemini CLI's hooks are not wired yet.
 
 **Copies.** A copied instructions file that no longer matches the clone is treated as a file with other content: backed up, then replaced.
 
@@ -149,6 +149,7 @@ install.py                     parses --apply, --herdr and --session-context, ru
 installer/context.py           Context: what every step works with
 installer/<agent>.py           one module per agent: how to merge an entry into that agent's configuration
 installer/hook_entries.py      merging or removing one hook entry, shared by the agents whose configuration has the same shape
+installer/extension_files.py   the files that make an agent load extensions from the clone, shared by pi and omp
 installer/links.py             link a file from the clone into the home folder, or copy it
 installer/steps/<name>.py      one module per step
 ```
@@ -191,6 +192,8 @@ An existing command is this setup's own when it names the program's path in a cl
 
 `installer/pi.py` has `set_extension(ctx, adapter, name)`, which makes pi load one extension from `adapters/pi/`. pi loads every `.ts` file in `~/.pi/agent/extensions`, so the installer writes a small file there that imports the extension from the clone and hands it the recorded interpreter and the hooks folder. The extensions themselves stay in the clone and follow its updates. A file of the same name with other content is replaced after a backup (`<name>.bak.<timestamp>`, which pi does not load); other extensions are left alone. If the clone moves, pi reports at startup that it cannot load these files until the installer is run again; tool calls are not blocked.
 
+`installer/omp.py` has the same `set_extension` for omp's extensions folder (`~/.omp/agent/extensions`) and `adapters/omp/`; its files are called `agent-setup-<adapter>`. Both use `installer/extension_files.py`.
+
 Steps so far:
 
 | Step | Does |
@@ -201,6 +204,8 @@ Steps so far:
 | `codex_session_start` | Codex runs `hooks/session_start.py` when a session starts or is resumed; other `SessionStart` entries are left alone |
 | `pi_skills_guard` | pi runs the skills guard before `write` and `edit`; replaces an earlier `skills-guard.ts` extension |
 | `pi_session_start` | pi runs `hooks/session_start.py` when a session starts or is resumed |
+| `omp_skills_guard` | omp runs the skills guard before `write`, `edit` and `apply_patch` |
+| `omp_session_start` | omp runs `hooks/session_start.py` when a session starts, is switched to or is cleared, and gets the session context |
 | `herdr` | With `--herdr`, install the shared skill and integrations for detected agents |
 | `session_context` | With `--session-context` or `--no-session-context`, records the choice as `session_context` in `~/.config/agent-setup/settings.json`; other settings there are kept |
 | `agy_session_start` | With session context on, the Antigravity CLI runs `hooks/session_start.py` when a session starts: an `agent-setup` group in `~/.gemini/config/hooks.json`, which the Antigravity app, IDE and Herdr share; other groups are left alone. Turning session context off removes the group |
@@ -219,7 +224,19 @@ Steps so far:
 | `skills-guard.ts` | `tool_call` for `write` and `edit` | runs `hooks/skills_guard.py`; exit 2 blocks the call with the hook's explanation |
 | `session-start.ts` | `session_start` (startup, resume) | starts `hooks/session_start.py` without waiting for it |
 
-A missing interpreter or hook, any other exit status, a timeout or output that is not a decision lets the call through unchanged.
+A missing interpreter or hook, any other exit status or a timeout lets the call through unchanged.
+
+## omp adapter
+
+`adapters/omp/` holds two extensions. omp also loads pi's extensions, but pi's do not fit: omp's `session_start` event does not say why the session started, its `edit` can create a file through a patch, and it can give the model session context.
+
+| Extension | omp event | Does |
+| --- | --- | --- |
+| `skills-guard.ts` | `tool_call` for `write`, `edit` and `apply_patch` | runs `hooks/skills_guard.py`; exit 2 blocks the call with the hook's explanation |
+| `session-start.ts` | `session_start`, `session_switch`, `session_clear` | starts `hooks/session_start.py` without waiting for it; not in a subagent |
+| | `before_agent_start` | waits for the session context, if any, and adds it to the first prompt as a message that omp does not show |
+
+The guard sees what a tool call names. It does not see a file that a `bash` command writes; that holds for every agent. As with pi, anything that goes wrong lets the call or the prompt through unchanged.
 
 ## Tests
 
@@ -227,4 +244,4 @@ A missing interpreter or hook, any other exit status, a timeout or output that i
 python3 -m unittest discover -s tests
 ```
 
-Standard library only. Every test runs a program as a subprocess, the way an agent or the owner would, with a temporary folder standing in for the home folder (`tests/support.py`), and checks exit status, output and resulting files. The pi extensions are loaded by `tests/pi_driver.mjs`, a stand-in for pi run with `node`; those tests are skipped where `node` is missing or cannot load `.ts` files (before Node 22.18). The suite runs on GitHub for Linux, macOS and Windows on every push; Linux and macOS must pass, Windows reports without blocking.
+Standard library only. Every test runs a program as a subprocess, the way an agent or the owner would, with a temporary folder standing in for the home folder (`tests/support.py`), and checks exit status, output and resulting files. The pi and omp extensions are loaded by `tests/pi_driver.mjs` and `tests/omp_driver.mjs`, stand-ins for the agents run with `node`; those tests are skipped where `node` is missing or cannot load `.ts` files (before Node 22.18). The suite runs on GitHub for Linux, macOS and Windows on every push; Linux and macOS must pass, Windows reports without blocking.

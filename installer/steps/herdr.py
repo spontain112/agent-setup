@@ -14,6 +14,7 @@ AGENTS = {
     "claude": (".claude", "hooks/herdr-agent-state.sh", "settings.json"),
     "codex": (".codex", "herdr-agent-state.sh", "hooks.json"),
     "pi": (".pi/agent", "extensions/herdr-agent-state.ts"),
+    "omp": (".omp/agent", "extensions/herdr-omp-agent-state.ts"),
     "antigravity-cli": (".gemini/config", "hooks/herdr-agent-state.sh", "hooks.json"),
     "copilot": (".copilot", "hooks/herdr-agent-state.sh", "settings.json"),
     "opencode": (".config/opencode", "plugins/herdr-agent-state.js", "herdr-tui-session.js",
@@ -58,7 +59,7 @@ def _registered(agent, files):
     hook = files[0]
     if not hook.is_file():
         return False
-    if agent == "pi":
+    if agent in ("pi", "omp"):
         return True
     if agent == "opencode":
         return (all(p.is_file() for p in files[1:3])

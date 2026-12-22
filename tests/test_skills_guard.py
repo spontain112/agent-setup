@@ -15,6 +15,8 @@ PRIVATE_FOLDERS = {
     "Claude Code": (".claude", "skills"),
     "Codex": (".codex", "skills"),
     "pi": (".pi", "agent", "skills"),
+    "omp": (".omp", "agent", "skills"),
+    "omp, in a project": (".omp", "skills"),
     "Gemini": (".gemini", "config", "skills"),
     "Hermes": (".hermes", "skills"),
 }

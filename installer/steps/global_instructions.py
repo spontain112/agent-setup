@@ -15,10 +15,11 @@ AGENTS = (
     ("Claude Code", (".claude",), "CLAUDE.md"),
     ("Codex", (".codex",), "AGENTS.md"),
     ("pi", (".pi", "agent"), "AGENTS.md"),
+    ("omp", (".omp", "agent"), "AGENTS.md"),
     ("Gemini CLI", (".gemini",), "GEMINI.md"),
 )
 
-# No agent reads this file, so it is never created. Earlier setups kept the
+# No agent here needs this file, so it is never created. Earlier setups kept the
 # shared text here; where it exists it is taken over, so no second version
 # of the instructions stays behind and links to it keep working.
 SHARED = (".agents", "AGENTS.md")
