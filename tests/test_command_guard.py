@@ -270,7 +270,8 @@ class Answer(CommandGuardTestCase):
         git("config", "alias.wipe", "!cd x && rm -rf build", cwd=self.work)
         git("config", "alias.loop", "!git loop", cwd=self.work)
         self.assertEqual(self.ask({"command": "git up main"}), [PUSHES + ": git push origin main"])
-        self.assertEqual(self.ask({"command": "git -C %s up" % self.work}, cwd=self.home), [PUSHES + ": git push origin"])
+        elsewhere = "git -C '%s' up" % self.work.as_posix()
+        self.assertEqual(self.ask({"command": elsewhere}, cwd=self.home), [PUSHES + ": git push origin"])
         self.assertEqual(self.ask({"command": "git wipe"}), [DELETES + ": rm -rf build"])
         self.assertEqual(self.ask({"command": "git loop"}), [])
 
