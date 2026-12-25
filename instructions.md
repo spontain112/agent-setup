@@ -12,7 +12,7 @@ Built-in memory is for what only you need. "Remember this" from the user means s
 
 ## A long session gets tired
 
-Judgement drops and each turn costs more as a session grows. Do the thinking work while the session is fresh. When it has run long, finish the job in hand, write a handoff where the next session reads it, and ask for a clean start. Don't lean on auto compaction to carry you. Grunt work can run longer.
+Judgement drops and each turn costs more as a session grows. Do the thinking work while the session is fresh. When it has run long, finish the job in hand and stop at a phase boundary. What to do there is decided by `~/.agents/skills/ask-matt/PHASE-BOUNDARIES.md`: read it and take the first yes in its tree (continue, `/clear`, `/handoff`, a subagent, `/compact` with an instruction), then tell the user which one fits. Auto compaction in the middle of a phase is not one of them. Grunt work can run longer.
 
 ## Checks for facts, examples for taste
 
