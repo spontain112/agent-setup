@@ -73,13 +73,13 @@ A hook is one Python file using only the standard library. It reads one JSON obj
 | Hook | Runs | Result |
 | --- | --- | --- |
 | `hooks/skills_guard.py` | before a file write | exit 0 allows; exit 2 blocks, with the explanation on standard error |
-| `hooks/command_guard.py` | before a shell command or a piece of code | always exit 0; prints a JSON object with `permissionDecision: "ask"` when the owner has to be asked, otherwise nothing |
+| `hooks/command_guard.py` | before a shell command or a piece of code | exit 0; asks in Claude Code and omp, denies in Codex, otherwise silent |
 
 **Skills guard.** Blocks a write that would create a new skill directory in an agent's private skills folder (`.claude/skills`, `.codex/skills`, `.pi/agent/skills`, `.omp/agent/skills`, `.omp/skills`, `.gemini/config/skills`, `.hermes/skills`) and names the shared skills folder (`.agents/skills`) to use instead. Under the home folder it always acts; inside a project only when that project already has `.agents/skills`. Allowed: a skill directory that already exists, the agent-managed folders `synced`, `.trash` and `.system`, and any path that resolves through a link into the shared skills folder. When it blocks a new skill in a project's `.claude/skills`, the message also names the command that makes Claude Code read the project's shared skills folder (`skills_link.py project`, below). It names the clone as `<agent-setup clone>`: the guard does not know where the clone is.
 
-**Command guard.** Asks the owner before a command deletes files recursively, pushes to a remote or merges a pull request. So far only omp is wired to it.
+**Command guard.** Asks the owner before a command deletes files recursively, pushes to a remote or merges a pull request. Wired to Claude Code, Codex and omp. Claude Code and omp ask; Codex blocks detected commands because its [PreToolUse hooks](https://learn.chatgpt.com/docs/hooks#pretooluse) do not support `ask`. In Codex, the owner performs a blocked command themselves; the agent must not bypass the guard.
 
-- It takes a shell command from `tool_input.command`, or Python or JavaScript from `tool_input.code` with `tool_input.language`. Its answer has the shape of Claude Code's `PreToolUse` hooks, with one line per finding, such as `pushes to a remote: git push origin main`.
+- It takes a shell command from `tool_input.command`, or Python or JavaScript from `tool_input.code` with `tool_input.language`. Its hook-specific answer has one line per finding, such as `pushes to a remote: git push origin main`. Codex input is identified by its documented `turn_id`.
 - It reads a command the way a shell does. Options in another order, quotes, chains, `sudo`, `xargs`, `bash -c`, `ssh`, `$(...)`, here-documents and git aliases do not hide a command, and a commit message that mentions `git push` is not taken for one.
 - Deleting covers `rm -r`, `find -delete`, `git clean`, `git rm -r`, `git worktree remove --force`, `rsync --delete`, `rimraf`, the Windows commands, and library calls such as `shutil.rmtree` and `fs.rm` with `recursive`. Merging covers `gh pr merge` and the same through GitHub's API.
 - In code, every string that reads as such a command counts, also one that is only printed or written to a file.
@@ -92,7 +92,7 @@ Each agent has one session-start entry, and it runs `hooks/session_start.py`. Th
 | Task | Does |
 | --- | --- |
 | `hooks/skills_link.py` | links every skill in `~/.agents/skills` into `~/.claude/skills` |
-| `hooks/self_update.py` | at most once a day, fast-forwards the clone in the background |
+| `hooks/self_update.py` | fetches daily in the background; applies an observed snapshot only after seven full days |
 | `hooks/context_agents.py` | context task: the other agents Herdr runs |
 | `hooks/context_worktrees.py` | context task: worktrees of this session's repo that look done with |
 
@@ -120,7 +120,9 @@ python3 ~/Projects/agent-setup/hooks/skills_link.py project
 
 This creates `.agents/skills` at the root of the project (the git root when there is one) and points `.claude/skills` at it. It refuses when `.claude/skills` already holds skills; move them into `.agents/skills` first.
 
-**Updater.** A fix pushed from one target reaches the others without action. At the first session start of the day, when the clone has no local changes and is on a branch that tracks one on a remote, it starts a background run that fetches and fast-forwards the clone, and the session start goes on without waiting for it. After a fast-forward that brought something new it runs `install.py --apply`, with the interpreter the session start runs with (the one the installer recorded), so copied files are refreshed and new installer steps take effect.
+**Updater.** A fix pushed from one target reaches the others without action. At the first session start of the day, when the clone is clean and tracks an upstream branch, a background run fetches without blocking startup. The exact candidate commit is recorded with its first local observation time in the Git directory. Only after seven full days does it fast-forward to that commit, provided it still descends from local HEAD and is an ancestor of the current upstream. Newer commits do not inherit its cooldown; rewritten upstream history starts a new observation. The installer is then applied again with the recorded interpreter. Commit dates are not treated as publication dates.
+
+**Urgent security updates:** The owner can review a verified advisory and the precise fix, explicitly approve an exception, then manually fast-forward to the reviewed commit and run `python3 install.py --apply`. The background updater never makes this exception on its own.
 
 It is skipped silently when the clone has local changes (new files included), when the fetch fails or takes longer than 60 seconds, and when a fast-forward is not possible; then the owner pulls by hand. The day of the last try is kept in the clone's `.git/agent-setup-last-update` and written before the fetch, so a target that is offline tries again the next day, not at every session start. Delete that file to have the next session start try again. It never asks for a password or passphrase, prints nothing and always exits 0.
 

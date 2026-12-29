@@ -108,7 +108,8 @@ class Apply(InstallerTestCase):
         self.claude.mkdir()
         self.run_install("--apply")
         groups = self.read_settings()["hooks"]["PreToolUse"]
-        self.assertEqual(len(groups), 1)
+        self.assertEqual(len(groups), 2)
+        groups = [g for g in groups if g.get("matcher") == GUARD_MATCHER]
         self.assertEqual(groups[0]["matcher"], GUARD_MATCHER)
         self.assertEqual(len(groups[0]["hooks"]), 1)
         self.assertEqual(groups[0]["hooks"][0]["type"], "command")
@@ -150,7 +151,7 @@ class Apply(InstallerTestCase):
         (command,) = self.guard_commands()
         self.assertIn("skills_guard.py", command)
         self.assertNotIn("skills-guard", command)
-        self.assertEqual(len(self.read_settings()["hooks"]["PreToolUse"]), 2)
+        self.assertEqual(len(self.read_settings()["hooks"]["PreToolUse"]), 3)
 
     def test_edited_file_is_backed_up(self):
         self.write_settings(self.existing_settings())
@@ -187,7 +188,7 @@ class Apply(InstallerTestCase):
             for hook in group["hooks"]
         ]
         self.assertIn("keep-me", commands)
-        self.assertEqual(len(commands), 2)
+        self.assertEqual(len(commands), 3)
 
     def test_moved_clone_rewires_to_the_new_location(self):
         self.claude.mkdir()

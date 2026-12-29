@@ -38,7 +38,10 @@ class CloneCopyTestCase(InstallerTestCase):
             for event, groups in data["hooks"].items():
                 for group in groups:
                     for hook in group["hooks"]:
-                        found["%s %s" % (agent, event)] = hook["command"]
+                        key = "%s %s" % (agent, event)
+                        if "command_guard.py" in hook["command"]:
+                            key += " command-guard"
+                        found[key] = hook["command"]
         found["status line"] = settings["statusLine"]["command"]
         return found
 
@@ -58,6 +61,21 @@ class CloneCopyTestCase(InstallerTestCase):
 
 
 class WrittenCommands(CloneCopyTestCase):
+    def test_command_guard_asks_in_claude_and_denies_in_codex(self):
+        self.run_install("--apply")
+        commands = self.written_commands()
+        for agent, decision, extra in (("Claude Code", "ask", {}), ("Codex", "deny", {"turn_id": "test"})):
+            with self.subTest(agent=agent):
+                command = commands[agent + " PreToolUse command-guard"]
+                for risky in ("rm -rf build", "git push origin main", "gh pr merge 123"):
+                    payload = {"cwd": str(self.home), "tool_name": "Bash", "tool_input": {"command": risky}, **extra}
+                    result = self.run_command(command, payload)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], decision)
+                payload = {"cwd": str(self.home), "tool_name": "Bash", "tool_input": {"command": "git status"}, **extra}
+                result = self.run_command(command, payload)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
     def test_guard_still_blocks_with_its_explanation_from_a_path_with_a_space(self):
         self.run_install("--apply")
         commands = self.written_commands()
@@ -71,7 +89,7 @@ class WrittenCommands(CloneCopyTestCase):
     def test_every_command_is_silent_and_allows_when_the_clone_is_gone(self):
         self.run_install("--apply")
         commands = self.written_commands()
-        self.assertEqual(len(commands), 5, commands)
+        self.assertEqual(len(commands), 7, commands)
         shutil.rmtree(str(self.clone))
         for where, command in commands.items():
             with self.subTest(where=where):

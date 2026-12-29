@@ -9,8 +9,9 @@
                                   it is finished. The background run.
 
 A fix pushed from one target reaches the others this way. The clone is
-fetched and fast-forwarded to the branch it tracks; after a fast-forward
-that brought something new, the installer is applied again, with the
+fetched daily, but an observed upstream commit must age seven full days
+before it is fast-forwarded. After a successful fast-forward the installer
+is applied again, with the
 interpreter that runs this file, so copied files and new steps arrive too.
 
 Nothing happens, silently, when
@@ -34,11 +35,16 @@ never asks for a password or passphrase, prints nothing and always exits
 0. Standard library only.
 """
 import datetime
+import json
+import math
 import os
 import subprocess
 import sys
+import time
 
 STAMP = "agent-setup-last-update"
+PENDING = "agent-setup-pending-update.json"
+COOLDOWN_SECONDS = 7 * 24 * 60 * 60
 
 # Seconds the fetch may take (AGENT_SETUP_UPDATE_TIMEOUT overrides it), a
 # local git command may take, and the installer may take.
@@ -147,6 +153,50 @@ def start_in_background():
     subprocess.Popen([sys.executable, os.path.realpath(__file__), "--foreground"], **options)
 
 
+def clear_pending(path):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+def cooled_candidate(clone, path, upstream, before, latest):
+    """Keep the first observed snapshot until it has aged seven full days.
+
+    Git commit dates can predate publication, so only this clone's first
+    observation counts. A later descendant must wait its own cooldown.
+    A rewritten upstream or invalid receipt starts a new observation.
+    """
+    if before == latest or clone.git("merge-base", "--is-ancestor", before, latest) is None:
+        clear_pending(path)
+        return None
+    now = time.time()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+        commit = record["commit"]
+        seen_at = record["seen_at"]
+        valid = (
+            record["upstream"] == upstream
+            and isinstance(commit, str) and len(commit) in (40, 64)
+            and all(c in "0123456789abcdef" for c in commit)
+            and type(seen_at) in (int, float) and math.isfinite(seen_at)
+            and 0 < seen_at <= now and commit != before
+            and clone.git("merge-base", "--is-ancestor", before, commit) is not None
+            and clone.git("merge-base", "--is-ancestor", commit, latest) is not None
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        valid = False
+    if valid:
+        return commit if now - seen_at >= COOLDOWN_SECONDS else None
+    # Atomically persist the receipt, outside the working tree.
+    tmp = path + "." + str(os.getpid()) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump({"upstream": upstream, "commit": latest, "seen_at": now}, handle)
+    os.replace(tmp, path)
+    return None
+
+
 def update(clone, stamp, today):
     with open(stamp, "w", encoding="utf-8") as handle:
         handle.write(today + "\n")
@@ -155,11 +205,23 @@ def update(clone, stamp, today):
     if clone.git("fetch", "--quiet", timeout=fetch_timeout()) is None:
         return
     before = clone.git("rev-parse", "HEAD")
-    if clone.git("merge", "--ff-only", "--quiet", "@{upstream}", timeout=60) is None:
+    upstream = clone.git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    latest = clone.git("rev-parse", "@{upstream}")
+    if not before or not upstream or not latest:
+        return
+    pending = os.path.join(os.path.dirname(stamp), PENDING)
+    candidate = cooled_candidate(clone, pending, upstream, before, latest)
+    if (candidate is None or clone.git("status", "--porcelain") != ""
+            or clone.git("rev-parse", "HEAD") != before
+            or clone.git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}") != upstream):
+        return
+    # Merge the exact observed commit, never a newer moving branch tip.
+    if clone.git("merge", "--ff-only", "--quiet", candidate, timeout=60) is None:
         return
     after = clone.git("rev-parse", "HEAD")
-    if not before or not after or before == after:
+    if after != candidate or before == after:
         return
+    clear_pending(pending)
 
     # Something new arrived: apply the installer again, so that copies it
     # made are refreshed and new steps take effect.

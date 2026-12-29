@@ -69,12 +69,25 @@ class SelfUpdateTestCase(TempHomeTestCase):
     def head(self, repo):
         return self.git(repo, "rev-parse", "HEAD")
 
-    def push_fix(self, name="fix.txt"):
+    def push_fix(self, name="fix.txt", eligible=True):
         """The owner pushes a fix from another target. Returns its commit."""
         (self.source / name).write_text("fixed\n", encoding="utf-8")
         self.commit(self.source, "fix " + name)
         self.git(self.source, "push", "origin", "main")
-        return self.head(self.source)
+        commit = self.head(self.source)
+        if eligible:
+            # Simulate this exact upstream snapshot having been observed a week ago.
+            self.seed_pending(commit, time.time() - 7 * 86400 - 10)
+        return commit
+
+    def seed_pending(self, commit, seen_at):
+        pending = self.clone / ".git" / "agent-setup-pending-update.json"
+        pending.write_text(json.dumps({"upstream": "origin/main", "commit": commit,
+                                       "seen_at": seen_at}), encoding="utf-8")
+
+    def next_day(self):
+        stamp = self.clone / ".git" / "agent-setup-last-update"
+        stamp.write_text("2000-01-01\n", encoding="utf-8")
 
     def update(self, **env):
         """Run the updater to completion, the way its background run does."""
@@ -96,6 +109,65 @@ class SelfUpdateTestCase(TempHomeTestCase):
 
 
 class SelfUpdate(SelfUpdateTestCase):
+    def test_new_snapshot_waits_seven_full_days(self):
+        before = self.head(self.clone)
+        fix = self.push_fix(eligible=False)
+        self.update()
+        self.assertEqual(self.head(self.clone), before)
+        self.assertEqual(self.installer_runs(), [])
+        receipt = self.clone / ".git" / "agent-setup-pending-update.json"
+        observed = json.loads(receipt.read_text(encoding="utf-8"))
+        self.assertEqual(observed["commit"], fix)
+        self.assertLess(abs(time.time() - observed["seen_at"]), 30)
+        self.seed_pending(fix, time.time() - 7 * 86400 + 60)
+        self.next_day()
+        self.update()
+        self.assertEqual(self.head(self.clone), before)
+        self.seed_pending(fix, time.time() - 7 * 86400 - 1)
+        self.next_day()
+        self.update()
+        self.assertEqual(self.head(self.clone), fix)
+        self.assertEqual(len(self.installer_runs()), 1)
+
+    def test_newer_snapshot_cannot_inherit_an_older_snapshot_cooldown(self):
+        eligible = self.push_fix()
+        newer = self.push_fix("newer.txt", eligible=False)
+        self.update()
+        self.assertEqual(self.head(self.clone), eligible)
+        self.assertNotEqual(self.head(self.clone), newer)
+        self.next_day()
+        self.update()
+        self.assertEqual(self.head(self.clone), eligible)
+        self.assertEqual(len(self.installer_runs()), 1)
+
+    def test_rewritten_upstream_starts_a_new_observation(self):
+        before = self.head(self.clone)
+        old = self.push_fix()
+        # Only the disposable test source and bare remote are modified.
+        self.git(self.source, "reset", "--hard", before)
+        (self.source / "rewrite.txt").write_text("replacement\n", encoding="utf-8")
+        self.commit(self.source, "replacement")
+        self.git(self.source, "push", "--force", "origin", "main")
+        replacement = self.head(self.source)
+        self.update()
+        self.assertEqual(self.head(self.clone), before)
+        self.assertNotEqual(replacement, old)
+        self.assertEqual(self.installer_runs(), [])
+        pending = json.loads((self.clone / ".git" / "agent-setup-pending-update.json").read_text(encoding="utf-8"))
+        self.assertEqual(pending["commit"], replacement)
+        self.assertLess(abs(time.time() - pending["seen_at"]), 30)
+
+    def test_future_or_invalid_observation_cannot_skip_wait(self):
+        before = self.head(self.clone)
+        fix = self.push_fix(eligible=False)
+        for invalid in (time.time() + 86400, True):
+            with self.subTest(invalid=invalid):
+                self.seed_pending(fix, invalid)
+                self.next_day()
+                self.update()
+                self.assertEqual(self.head(self.clone), before)
+                self.assertEqual(self.installer_runs(), [])
+
     def test_a_pushed_fix_reaches_the_clone(self):
         fix = self.push_fix()
         self.update()

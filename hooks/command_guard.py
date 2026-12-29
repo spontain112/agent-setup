@@ -12,6 +12,10 @@ the answer Claude Code's PreToolUse hooks give:
     {"hookSpecificOutput": {"hookEventName": "PreToolUse",
       "permissionDecision": "ask", "permissionDecisionReason": "<one line per finding>"}}
 
+Codex's PreToolUse supports deny, not ask. Its input has a turn_id; for
+that harness the same finding blocks the command so the owner can perform
+it themselves. Claude Code and omp retain ask.
+
 Otherwise it prints nothing, also for input it cannot make sense of.
 
 A command is read the way a shell reads it, so quoting, options in another
@@ -504,10 +508,17 @@ def main():
     if isinstance(code, str):
         guard.code(code, SLASH if tool_input.get("language") in ("js", "javascript", "ts", "typescript") else HASH)
     if guard.findings:
+        # Codex parses ask but treats it as an unsupported result and runs
+        # the command. Do not silently let that happen. Its documented
+        # PreToolUse input has the Codex-specific turn_id field.
+        is_codex = "turn_id" in data
+        reason = "\n".join(guard.findings)
+        if is_codex:
+            reason += "\nAsk the owner to perform this command themselves. Do not bypass this guard."
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "ask",
-            "permissionDecisionReason": "\n".join(guard.findings),
+            "permissionDecision": "deny" if is_codex else "ask",
+            "permissionDecisionReason": reason,
         }}))
 
 
