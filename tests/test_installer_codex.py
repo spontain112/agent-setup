@@ -85,7 +85,7 @@ class CodexPresent(CodexTestCase):
     def test_apply_wires_the_guard_and_session_start(self):
         self.install_codex()
         self.run_install("--apply")
-        ((matcher, guard),) = self.entries("PreToolUse")
+        ((matcher, guard),) = [(m, h) for m, h in self.entries("PreToolUse") if "skills_guard.py" in h["command"]]
         self.assertIsNone(matcher)
         self.assertIn("/hooks/skills_guard.py", guard["command"].replace("\\", "/"))
         self.assertEqual(guard["type"], "command")
@@ -96,7 +96,7 @@ class CodexPresent(CodexTestCase):
     def test_written_guard_command_blocks_a_private_skill(self):
         self.install_codex()
         self.run_install("--apply")
-        ((_, guard),) = self.entries("PreToolUse")
+        ((_, guard),) = [(m, h) for m, h in self.entries("PreToolUse") if "skills_guard.py" in h["command"]]
         patch = "*** Begin Patch\n*** Add File: %s\n+x\n*** End Patch\n" % (
             self.codex / "skills" / "new-skill" / "SKILL.md"
         ).as_posix()
@@ -111,7 +111,7 @@ class CodexPresent(CodexTestCase):
     def test_the_earlier_guard_is_replaced_in_place(self):
         self.install_codex(self.earlier_setup())
         self.run_install("--apply")
-        (guard,) = self.commands("PreToolUse")
+        (guard,) = [c for c in self.commands("PreToolUse") if "skills_guard.py" in c]
         self.assertIn("/hooks/skills_guard.py", guard)
         text = self.hooks_file.read_text(encoding="utf-8")
         self.assertNotIn(".local", text)
