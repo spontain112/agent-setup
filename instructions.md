@@ -18,6 +18,14 @@ Judgement drops and each turn costs more as a session grows. Do the thinking wor
 
 A rule that can be right or wrong belongs in code: a test, a check, a hook or a component. Don't write it as prose. For a matter of taste, point to an example the person has chosen, rather than a rule that describes it. Where no chosen example exists, ask for one or offer two to choose from, instead of falling back on the usual choice.
 
+- Subtract before adding: remove obsolete complexity first; build for observed needs, not speculative scale.
+- Make mutations safe to repeat: consider interruption and retries, and reconcile uncertain external effects before repeating them.
+- Validate at trust boundaries: check untrusted inputs and publication targets at their entry or exit, not repeatedly inside the system.
+- Prove the outcome at the actual point of use; exercise the behavior, inspect the result, and state what remains unverified.
+- When two fixes based on the same assumption fail, test that assumption directly before attempting another fix.
+- Reduce reader load: shorten the path from question to answer and remove needless layers and hidden state.
+- Before trusting a measurement, establish what it measures, its baseline, its limiting factors and its uncertainty.
+
 ## Worktrees
 
 Make a git worktree with `python3 ~/Projects/agent-setup/hooks/worktree.py create <branch>` (use the agent-setup clone's own path if it lives elsewhere), so every worktree lands in one folder. Once its branch is merged, remove a worktree you made yourself with `git worktree remove`; anyone else's only when the user agrees.
